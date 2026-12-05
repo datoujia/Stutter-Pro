@@ -1,0 +1,5 @@
+/dist/
+/verification/runs/
+/verification/fixtures/audio/
+/.vs/
+*.user

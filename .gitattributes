@@ -1,0 +1,4 @@
+# Preserve the original C# literals, fixture hashes and Windows script encodings.
+* -text
+*.md text eol=lf
+LICENSE text eol=lf
