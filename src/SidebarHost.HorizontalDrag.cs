@@ -8,20 +8,11 @@ namespace StutterPro
     partial class SidebarHost
     {
         Form _dragOwner;
-        bool _shareWithMappingColumns;
-        internal bool ShareWithMappingColumns
-        {
-            set { if (_shareWithMappingColumns != value) { _shareWithMappingColumns = value; LayoutItems(); } }
-        }
-
         Dictionary<SidebarChild, Rectangle> HorizontalItemBounds(IList<SidebarChild> order)
         {
             var result = new Dictionary<SidebarChild, Rectangle>();
             int total = Math.Max(0, ClientSize.Width - Math.Max(0, order.Count-1)*GapPx);
-            // Keep file and tempo controls usable as the mapping columns take tray space.
-            int regularWeight = _shareWithMappingColumns ? Math.Max(total/5, Math.Min(total/3, Ui.S(170))) : 1;
-            regularWeight = Math.Max(1, regularWeight);
-            int effectWeight = _shareWithMappingColumns ? Math.Max(1, total-2*regularWeight) : 3;
+            const int regularWeight = 1, effectWeight = 3;
             int collapsed = 0, weights = 0;
             foreach (var child in order)
             {

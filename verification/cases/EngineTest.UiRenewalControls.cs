@@ -52,44 +52,32 @@ namespace StutterPro
                         toolbar.CreateControl();
                         Check("UI toolbar matrix stays off the visible desktop "+scale+" "+size,!ToolbarWindowVisible(toolbar.Handle),"");
                         Control[] buttons=(Control[])Field(toolbar,"_buttons",priv);
-                        var expand=(Button)Field(toolbar,"_expand",priv);
                         Check("UI toolbar retains all eight named tools "+scale+" "+size,
                             buttons.Length==8&&buttons[0].Text=="选择与编辑"&&buttons[6].Text=="滤镜"&&buttons[7].Text=="界面调整","");
-                        foreach(bool collapsed in new[]{false,true,false,true})
+                        toolbar.PerformLayout();
+                        bool fit=true;
+                        int previousBottom=0;
+                        foreach(Control button in buttons)
                         {
-                            toolbar.ManagerCollapsed=collapsed;
-                            toolbar.PerformLayout();
-                            bool fit=true;
-                            int previousBottom=0;
-                            foreach(Control button in buttons)
-                            {
-                                fit &= button.Width>0&&button.Height>0&&toolbar.ClientRectangle.Contains(button.Bounds)&&button.Top>=previousBottom;
-                                previousBottom=button.Bottom;
-                            }
-                            if(collapsed)fit &= expand.Width>0&&expand.Height>0&&toolbar.ClientRectangle.Contains(expand.Bounds)&&expand.Top>=previousBottom;
-                            string tag=scale+" "+size+" managerCollapsed="+collapsed;
-                            Check("UI every toolbar entry fits directly without overlap "+tag,fit,"last="+buttons[7].Bounds+" expand="+expand.Bounds);
-                            Check("UI toolbar has no native horizontal or vertical scrollbar "+tag,
-                                (ToolbarWindowStyle(toolbar.Handle,-16)&0x00300000)==0&&!typeof(ScrollableControl).IsAssignableFrom(toolbar.GetType()),"");
-                            Check("UI manager-hidden state survives non-visible parent layout "+tag,toolbar.ManagerCollapsed==collapsed,"");
-                            if(size.Height>=360&&size.Width>=45)
-                                Check("UI sufficient-height toolbar retains full Chinese captions "+tag,toolbar.AllCaptionsVisible,"");
-                            int modeClicks=0,expandClicks=0;
-                            Action<MappingToolMode> modeHandler=delegate{modeClicks++;};
-                            Action expandHandler=delegate{expandClicks++;};
-                            toolbar.ModeRequested+=modeHandler;
-                            toolbar.ExpandRequested+=expandHandler;
-                            foreach(Control button in buttons)((Button)button).PerformClick();
-                            if(collapsed)expand.PerformClick();
-                            toolbar.ModeRequested-=modeHandler;
-                            toolbar.ExpandRequested-=expandHandler;
-                            Check("UI all eight tools and optional opener respond without scrolling "+tag,
-                                modeClicks==8&&expandClicks==(collapsed?1:0),"modes="+modeClicks+" expand="+expandClicks);
+                            fit &= button.Width>0&&button.Height>0&&toolbar.ClientRectangle.Contains(button.Bounds)&&button.Top>=previousBottom;
+                            previousBottom=button.Bottom;
                         }
+                        string tag=scale+" "+size;
+                        Check("UI every toolbar entry fits directly without overlap "+tag,fit,"last="+buttons[7].Bounds);
+                        Check("UI toolbar has no native horizontal or vertical scrollbar "+tag,
+                            (ToolbarWindowStyle(toolbar.Handle,-16)&0x00300000)==0&&!typeof(ScrollableControl).IsAssignableFrom(toolbar.GetType()),"");
+                        if(size.Height>=360&&size.Width>=45)
+                            Check("UI sufficient-height toolbar retains full Chinese captions "+tag,toolbar.AllCaptionsVisible,"");
+                        int modeClicks=0;
+                        Action<MappingToolMode> modeHandler=delegate{modeClicks++;};
+                        toolbar.ModeRequested+=modeHandler;
+                        foreach(Control button in buttons)((Button)button).PerformClick();
+                        toolbar.ModeRequested-=modeHandler;
+                        Check("UI all eight tools respond without scrolling "+tag,
+                            modeClicks==8,"modes="+modeClicks);
                         if(size.Height==MappingToolBar.RecommendedHeight)
                         using(var painted=new Bitmap(toolbar.Width,toolbar.Height))
                         {
-                            toolbar.ManagerCollapsed=false;
                             toolbar.DrawToBitmap(painted,new Rectangle(Point.Empty,painted.Size));
                             Rectangle caption=buttons[0].Bounds;
                             caption.X+=3;caption.Width-=6;

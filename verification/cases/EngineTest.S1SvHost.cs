@@ -24,7 +24,7 @@ namespace StutterPro
         }
 
         // ==================================================================
-        // 68. S1.1-04A：右侧 SV 轨道宿主 / 三档宽度 / 选源菜单 / 生产 provider
+        // 68. S1.1-04A：右侧 SV 轨道宿主 / 三档宽度 / 轨道菜单与管理器选源 / 生产 provider
         // ==================================================================
         static void RunSection_68()
         {
@@ -272,42 +272,22 @@ namespace StutterPro
                 host.RefreshFromDoc();
 
                 ContextMenuStrip menu = host.CreateSourceMenuForTest();
-                Check("04A host: source menu uses existing small menu font",
+                Check("04A host: track menu uses existing small menu font",
                     menu != null && object.ReferenceEquals(menu.Font, Ui.SmallFont)
                     && menu.ShowItemToolTips, "");
-                ToolStripMenuItem okItem = FindMenuItem(menu, ok.Id);
-                ToolStripMenuItem emptyItem = FindMenuItem(menu, empty.Id);
-                ToolStripMenuItem badItem = FindMenuItem(menu, bad.Id);
-                ToolStripMenuItem cycleItem = FindMenuItem(menu, cycle.Id);
-                ToolStripMenuItem missingItem = FindMenuItem(menu, "missing-source");
-                ToolStripMenuItem dup1Item = FindMenuItem(menu, dup1.Id);
-                ToolStripMenuItem dup2Item = FindMenuItem(menu, dup2.Id);
-                Check("04A host: source menu states and feedback",
-                    okItem != null && okItem.Enabled
-                    && emptyItem != null && emptyItem.Enabled
-                    && badItem != null && !badItem.Enabled
-                    && cycleItem != null && !cycleItem.Enabled
-                    && missingItem != null && !missingItem.Enabled,
-                    MenuDebug(okItem, emptyItem, badItem, cycleItem, missingItem));
-                Check("04A host: duplicate names get short Id",
-                    dup1Item != null && dup2Item != null
-                    && dup1Item.Text.IndexOf("同名源", StringComparison.Ordinal) >= 0
-                    && dup2Item.Text.IndexOf("同名源", StringComparison.Ordinal) >= 0
-                    && dup1Item.Text != dup2Item.Text,
-                    (dup1Item == null ? "?" : dup1Item.Text) + " / " + (dup2Item == null ? "?" : dup2Item.Text));
-                Check("04A host: tooltip exposes main table + state",
-                    okItem != null && okItem.ToolTipText.IndexOf("主表", StringComparison.Ordinal) >= 0
-                    && badItem != null && badItem.ToolTipText.IndexOf("主表", StringComparison.Ordinal) >= 0
-                    && (badItem.ToolTipText.IndexOf("无效", StringComparison.Ordinal) >= 0
-                        || badItem.ToolTipText.IndexOf("图案为空", StringComparison.Ordinal) >= 0),
-                    okItem == null ? "" : okItem.ToolTipText + " / " + (badItem == null ? "?" : badItem.ToolTipText));
+                Check("track menu offers no pattern list for valid, empty, invalid, missing or same-name sources",
+                    new[] { ok.Id, empty.Id, bad.Id, cycle.Id, "missing-source", dup1.Id, dup2.Id }
+                        .All(id => !menu.Items.Cast<ToolStripItem>().Any(item => (item.Tag as string) == id)), "");
+                ClickManagerSource(mf, dup1.Id);
+                Check("manager selects the first same-name source", host.SelectedSourceId == dup1.Id, host.SelectedSourceId);
+                ClickManagerSource(mf, dup2.Id);
+                Check("manager selects the other same-name source", host.SelectedSourceId == dup2.Id, host.SelectedSourceId);
                 Check("04A host: menu has no internal type labels",
                     !MenuContains(menu, "04A") && !MenuContains(menu, "SourcePattern")
                     && !MenuContains(menu, "EngineTest") && !MenuContains(menu, "SvBarEdit"),
                     "");
 
-                int selectedBefore = host.SelectedSourceId == null ? 0 : 1;
-                if (okItem != null) okItem.PerformClick();
+                ClickManagerSource(mf, ok.Id);
                 Application.DoEvents();
                 Check("04A host: selecting source is transient only",
                     host.SelectedSourceId == ok.Id
@@ -352,7 +332,7 @@ namespace StutterPro
                     "sel=[" + host.SelectedSourceId + "] dirty=" + project.Dirty);
 
                 // 切页签也清空瞬态选择；不写模型/Undo。
-                if (okItem != null) okItem.PerformClick();
+                ClickManagerSource(mf, ok.Id);
                 MethodInfo newTab = typeof(MainForm).GetMethod("NewBeatmapTab", priv);
                 if (newTab != null) newTab.Invoke(mf, null);
                 Application.DoEvents();
@@ -431,7 +411,8 @@ namespace StutterPro
                     && !mf.StatusTextForTest.Contains("打开谱面失败"), mf.StatusTextForTest);
 
                 // T265：真实 MainForm 生产路径：doc.SvLayers -> BP tracks -> production painter.
-                mf.ClientSize = new Size(Ui.S(1000), Ui.S(700));
+                // Allocate the fixed manager as well as the editable track viewport.
+                mf.ClientSize = new Size(Ui.S(1000) + MappingManagerPanel.MinimumExpandedWidth, Ui.S(700));
                 mf.PerformLayout();
                 Application.DoEvents();
                 if (remaining.SvLayers == null) remaining.SvLayers = new List<SvLayerData>();
@@ -631,7 +612,20 @@ namespace StutterPro
                 Rectangle wideNote = wideGeo.NoteRect;
 
                 // 可滚窄窗：overflow 时 viewport=available、content=内容宽；固定区/W/judge 不变。
-                mf.ClientSize = new Size(Ui.S(1200), Ui.S(900));
+                // Two and a half visible lanes exercise both partial clipping and scrolling.
+                // Derive the window size from the live preview, including docked panel widths.
+                int targetPreview = wideGeo.PatternRect.Left + (5 * wideW / 2) + Ui.S(8);
+                int lo = 1, hi = mf.ClientSize.Width;
+                while (lo < hi)
+                {
+                    int candidate = lo + (hi - lo) / 2;
+                    mf.ClientSize = new Size(candidate, Ui.S(900));
+                    mf.PerformLayout();
+                    if (preview.ClientSize.Width < targetPreview) lo = candidate + 1;
+                    else hi = candidate;
+                }
+                Size overflowWindow = new Size(lo, Ui.S(900));
+                mf.ClientSize = overflowWindow;
                 mf.PerformLayout(); Application.DoEvents();
                 preview.RefreshHostPatternLayout();
                 preview.Invalidate(); preview.Update(); Application.DoEvents();
@@ -684,7 +678,7 @@ namespace StutterPro
                 remaining.SvLayers.Add(new SvLayerData("long-visible2", "第七轨长标题可见层", 3, true, SvRuleKind.Restore));
                 remaining.SvLayers.Add(new SvLayerData("long-hidden2", "第七轨长标题隐藏层", 4, false, SvRuleKind.Restore));
                 mf.RefreshSvTrackHost();
-                mf.ClientSize = new Size(Ui.S(1200), Ui.S(900));
+                mf.ClientSize = overflowWindow;
                 mf.PerformLayout(); Application.DoEvents();
                 preview.RefreshHostPatternLayout();
                 preview.Invalidate(); preview.Update(); Application.DoEvents();
@@ -770,7 +764,7 @@ namespace StutterPro
                         "div=" + wmDivBefore + "->" + wmDivAfter + " span=" + wmSpanBefore + "->" + wmSpanAfter
                         + " status=" + mf.StatusTextForTest);
                 }
-                mf.ClientSize = new Size(Ui.S(1200), Ui.S(900));
+                mf.ClientSize = overflowWindow;
                 mf.PerformLayout(); Application.DoEvents();
                 preview.RefreshHostPatternLayout();
                 preview.Invalidate(); preview.Update(); Application.DoEvents();
@@ -896,7 +890,7 @@ namespace StutterPro
                 bool menuOpen = sourceMenu != null && sourceMenu.Visible;
                 if (sourceMenu != null) sourceMenu.Close();
                 Application.DoEvents();
-                Check("T265 production: scrollable pattern body opens its source menu, no capture/Dirty/Undo",
+                Check("T265 production: scrollable pattern body opens its track menu, no capture/Dirty/Undo",
                     menuOpen && !preview.PatternCaptureForTest
                     && project.Dirty == dirtyBeforeMenu && undo.Count(project, remaining.Id) == undoBeforeMenu,
                     "menu=" + menuOpen + " capture=" + preview.PatternCaptureForTest);
@@ -990,7 +984,7 @@ namespace StutterPro
                 bool reMenuOpen = reMenu != null && reMenu.Visible;
                 if (reMenu != null) reMenu.Close();
                 Application.DoEvents();
-                Check("T265 production: reembed keeps hidden host parent and source menu open",
+                Check("T265 production: reembed keeps hidden host parent and track menu open",
                     host.Parent != null && !host.Visible && reMenuOpen && !fresh.PatternCaptureForTest,
                     "parent=" + (host.Parent == null ? "null" : "ok") + " menu=" + reMenuOpen);
                 preview = fresh;
@@ -1449,15 +1443,18 @@ namespace StutterPro
             if (m != null) m.Invoke(c, new object[] { e });
         }
 
-        static ToolStripMenuItem FindMenuItem(ContextMenuStrip menu, string id)
+        static void ClickManagerSource(MainForm main, string sheetId)
         {
-            if (menu == null || string.IsNullOrEmpty(id)) return null;
-            foreach (ToolStripItem item in menu.Items)
-            {
-                ToolStripMenuItem mi = item as ToolStripMenuItem;
-                if (mi != null && string.Equals(mi.Tag as string, id, StringComparison.Ordinal)) return mi;
-            }
-            return null;
+            const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            var panel = (MappingManagerPanel)Field(main, "_mappingManager", hidden);
+            // Some fixtures replace the sheet collection after the window has opened.
+            typeof(MainForm).GetMethod("RefreshMappingManager", hidden).Invoke(main, null);
+            string key = "pattern:" + sheetId;
+            panel.RevealRow(key);
+            Point point = MappingRowPoint(panel, key);
+            panel.PressRow(point, 1, Keys.None);
+            RaiseMouse(panel, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, point.X, point.Y, 0));
+            Application.DoEvents();
         }
 
         static bool MenuContains(ContextMenuStrip menu, string text)
@@ -1467,14 +1464,5 @@ namespace StutterPro
             return false;
         }
 
-        static string MenuDebug(ToolStripMenuItem ok, ToolStripMenuItem empty, ToolStripMenuItem bad,
-            ToolStripMenuItem cycle, ToolStripMenuItem missing)
-        {
-            return (ok == null ? "ok=?" : "ok=" + ok.Enabled) + "/" +
-                   (empty == null ? "empty=?" : "empty=" + empty.Enabled) + "/" +
-                   (bad == null ? "bad=?" : "bad=" + bad.Enabled) + "/" +
-                   (cycle == null ? "cycle=?" : "cycle=" + cycle.Enabled) + "/" +
-                   (missing == null ? "missing=?" : "missing=" + missing.Enabled);
-        }
     }
 }

@@ -30,14 +30,13 @@ namespace StutterPro
             {
                 project.Sheets.Add(sheet);
                 MarkDirty();
-                RefreshSheetTabs();
                 RefreshMappingManager();
             }
             catch (Exception ex)
             {
                 project.Sheets.Remove(sheet);
                 RestoreBeatmapEditDirtyUi(project, wasDirty);
-                try { RefreshSheetTabs(); RefreshMappingManager(); } catch { }
+                try { RefreshMappingManager(); } catch { }
                 return ReverseFailed(ex.Message);
             }
             SetPatternEditStatus(L.T("已生成图案：", "Pattern generated: ") + sheet.Name, false);
@@ -79,7 +78,7 @@ namespace StutterPro
             }
             if (!committed) return ReverseFailed(error);
 
-            RefreshSheetTabs();
+            RefreshMappingManager();
             SetPatternEditStatus(L.T("已生成并关联图案：", "Pattern generated and linked: ") + sheet.Name, false);
             return true;
         }

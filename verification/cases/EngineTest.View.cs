@@ -168,7 +168,7 @@ namespace StutterPro
                 Control charts = (Control)Field(mf, "_charts", priv);
                 Panel beatHost = (Panel)Field(mf, "_beatmapHost", priv);
                 Panel beatBody = (Panel)Field(mf, "_beatmapBody", priv);
-                SheetTabs sheetTabs = (SheetTabs)Field(mf, "_sheetTabs", priv);
+                var patternManager = (MappingManagerPanel)Field(mf, "_patternManager", priv);
                 SheetTabs beatTabs = (SheetTabs)Field(mf, "_beatmapTabs", priv);
                 RowStyle sheetRow = (RowStyle)Field(mf, "_sheetTabsRow", priv);
                 Button btnPattern = (Button)Field(mf, "_viewPatternBtn", priv);
@@ -188,8 +188,8 @@ namespace StutterPro
                       (btnPattern.Text + "@" + btnPattern.Bounds + " " + btnBeatmap.Text + "@" + btnBeatmap.Bounds));
 
                 Check("view: the pattern editor is the default view",
-                      charts.Visible && !beatHost.Visible && sheetTabs.Visible &&
-                      sheetRow.Height == Ui.S(28) &&
+                      charts.Visible && !beatHost.Visible && patternManager.Visible && !patternManager.ShowSourcePlot &&
+                      patternManager.Parent == charts.Parent && patternManager.Left >= charts.Right && sheetRow.Height == 0 &&
                       btnPattern.BackColor == Ui.SelectedBg &&
                       btnPattern.FlatAppearance.BorderColor == Ui.AccentBorder,
                       "charts=" + charts.Visible + " host=" + beatHost.Visible +
@@ -199,24 +199,24 @@ namespace StutterPro
                 {
                     bool isPattern = target == btnPattern;
                     Control editor = isPattern ? charts : beatHost;
-                    Control editorTabs = isPattern ? sheetTabs : beatTabs;
+                    Control companion = isPattern ? (Control)patternManager : beatTabs;
                     target.ContextMenuStrip.Items[0].PerformClick();
                     Application.DoEvents();
                     Form child = editor.FindForm();
-                    Check("detached editor uses the original content and tabs: " + target.Text,
-                        child != null && child != mf && child.Owner == null && !child.TopMost && editorTabs.FindForm() == child
+                    Check("detached editor keeps its original controls: " + target.Text,
+                        child != null && child != mf && child.Owner == null && !child.TopMost && companion.FindForm() == child
                         && charts.Visible && beatHost.Visible, "");
                     if (child != null && child != mf) child.Close();
                     Check("detached editor close restores its controls: " + target.Text,
-                        editor.FindForm() == mf && editorTabs.FindForm() == mf && !editor.IsDisposed, "");
+                        editor.FindForm() == mf && companion.FindForm() == mf && !editor.IsDisposed, "");
                 }
                 switchView.Invoke(mf, new object[] { viewBeatmap });
                 Application.DoEvents();
                 Check("view: the beatmap view hides the pattern editor and shows its own tabs",
-                      !charts.Visible && beatHost.Visible && !sheetTabs.Visible &&
+                      !charts.Visible && beatHost.Visible && !patternManager.Visible &&
                       beatTabs != null && beatTabs.Visible && sheetRow.Height == Ui.S(28),
                       "charts=" + charts.Visible + " host=" + beatHost.Visible +
-                      " sheetTabs=" + sheetTabs.Visible +
+                      " patternManager=" + patternManager.Visible +
                       " beatTabs=" + (beatTabs == null ? "null" : beatTabs.Visible.ToString()) +
                       " rowH=" + sheetRow.Height);
 
@@ -242,13 +242,12 @@ namespace StutterPro
                 Control toolbar = (Control)Field(mf, "_mappingTools", priv);
                 Control sidebarViewport = (Control)Field(mf, "_sidebarViewport", priv);
                 Control manager = (Control)Field(mf, "_mappingPane", priv);
-                for (int preset = 0; preset < 3; preset++)
+                for (int preset = 0; preset < 2; preset++)
                 {
                     presets[preset].PerformClick();
                     bool docked = preset == 0 ? sidebarViewport.Right <= previewArea.Left :
                         sidebarViewport.Top >= previewArea.Bottom;
-                    bool treeDocked = !manager.Visible || (preset == 1 ?
-                        manager.Top >= previewArea.Bottom : manager.Left >= toolbar.Right);
+                    bool treeDocked = manager.Visible && manager.Left >= toolbar.Right && manager.Top == previewArea.Top;
                     Check("workspace: " + presets[preset].Text + " docks its panels around the same preview",
                         GlobalSettings.Workspace.Index == preset && docked && treeDocked &&
                         toolbar.Top == previewArea.Top && toolbar.Left >= previewArea.Right &&
@@ -270,9 +269,9 @@ namespace StutterPro
                 switchView.Invoke(mf, new object[] { viewPattern });
                 Application.DoEvents();
                 Check("view: switching back restores the pattern editor",
-                      charts.Visible && !beatHost.Visible && sheetTabs.Visible &&
+                      charts.Visible && !beatHost.Visible && patternManager.Visible &&
                       beatTabs != null && !beatTabs.Visible &&
-                      sheetRow.Height == Ui.S(28) && !dummy.Visible &&
+                      sheetRow.Height == 0 && !dummy.Visible &&
                       btnPattern.BackColor == Ui.SelectedBg,
                       "charts=" + charts.Visible + " host=" + beatHost.Visible +
                       " rowH=" + sheetRow.Height);

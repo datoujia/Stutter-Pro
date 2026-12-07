@@ -32,7 +32,14 @@ namespace StutterPro
         {
             var menu = Ui.CreateContextMenu();
             var action = menu.Items.Add(L.T("独立窗口", "Detach Window"));
-            menu.Opening += delegate { action.Text = WindowFor(view) == null ? L.T("独立窗口", "Detach Window") : L.T("恢复到主窗口", "Dock in Main Window"); };
+            var simultaneous = new ToolStripMenuItem(L.T("同时显示", "Show Both")) { Name = "showBothEditors" };
+            menu.Items.Add(simultaneous);
+            simultaneous.Click += delegate { SetCombinedEditors(!_combinedEditors); };
+            menu.Opening += delegate
+            {
+                simultaneous.Checked = _combinedEditors;
+                action.Text = WindowFor(view) == null ? L.T("独立窗口", "Detach Window") : L.T("恢复到主窗口", "Dock in Main Window");
+            };
             action.Click += delegate
             {
                 var window = WindowFor(view);
@@ -44,6 +51,7 @@ namespace StutterPro
 
         void ShowEditor(EditorView view)
         {
+            if (_combinedEditors) SetCombinedEditors(false);
             var window = WindowFor(view);
             if (window != null)
             {
@@ -64,6 +72,7 @@ namespace StutterPro
         void DetachEditor(EditorView view)
         {
             if (WindowFor(view) != null || HasMappingEditor) return;
+            if (_combinedEditors) SetCombinedEditors(false);
             SwitchView(view);
             if (_view != view) return;
             var window = new DetachedEditor(this, view);
@@ -73,8 +82,8 @@ namespace StutterPro
             try
             {
                 if (pattern) _patternWindow = window; else _beatmapWindow = window;
-                window.Body.Controls.Add(pattern ? (Control)_charts : _beatmapHost, 0, 0);
-                window.Body.Controls.Add(pattern ? _sheetTabs : _beatmapTabs, 0, 1);
+                window.Body.Controls.Add(pattern ? (Control)_patternHost : _beatmapHost, 0, 0);
+                if (!pattern) window.Body.Controls.Add(_beatmapTabs, 0, 1);
                 ApplyView();
                 window.Show();
             }
@@ -89,8 +98,8 @@ namespace StutterPro
             try
             {
                 if (pattern) _patternWindow = null; else _beatmapWindow = null;
-                _rootPanel.Controls.Add(pattern ? (Control)_charts : _beatmapHost, 0, 2);
-                _rootPanel.Controls.Add(pattern ? _sheetTabs : _beatmapTabs, 0, 3);
+                _rootPanel.Controls.Add(pattern ? (Control)_patternHost : _beatmapHost, 0, 2);
+                if (!pattern) _rootPanel.Controls.Add(_beatmapTabs, 0, 3);
                 if (_view != view) SwitchView(view); else ApplyView();
             }
             finally { _movingEditor = false; }
@@ -112,6 +121,7 @@ namespace StutterPro
                 BackColor = Ui.Bg;
                 StartPosition = FormStartPosition.Manual;
                 MinimumSize = new Size(Ui.S(560), Ui.S(360));
+                UpdatePatternMinimumWidth();
                 ClientSize = new Size(Math.Min(owner.ClientSize.Width, Ui.S(1180)), Math.Min(owner.ClientSize.Height, Ui.S(800)));
                 var screen = Screen.FromControl(owner).WorkingArea;
                 Location = new Point(Math.Max(screen.Left, Math.Min(screen.Right - Width, owner.Left + (owner.Width - Width) / 2)),
@@ -119,13 +129,20 @@ namespace StutterPro
                 Body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
                 Body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
                 Body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-                Body.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.S(28)));
+                Body.RowStyles.Add(new RowStyle(SizeType.Absolute, view == EditorView.Pattern ? 0 : Ui.S(28)));
                 Body.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.S(31)));
                 var restore = new Button { Text = L.T("恢复到主窗口 (F12)", "Dock in Main Window (F12)"), AutoSize = true, Anchor = AnchorStyles.Right,
                     Font = Ui.UiFont, FlatStyle = FlatStyle.Flat, ForeColor = Ui.Text, BackColor = Ui.CardBg };
                 restore.Click += delegate { Close(); };
                 Body.Controls.Add(restore, 0, 2);
                 Controls.Add(Body);
+            }
+
+            internal void UpdatePatternMinimumWidth()
+            {
+                if (view != EditorView.Pattern) return;
+                MinimumSize = new Size(owner.FullPatternEditorMinimumWidth + Width - ClientSize.Width,
+                    MinimumSize.Height);
             }
 
             protected override void OnActivated(EventArgs e)

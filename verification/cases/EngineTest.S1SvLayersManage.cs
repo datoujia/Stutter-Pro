@@ -203,25 +203,16 @@ namespace StutterPro
             return c.Prod.TryHandleKey(del);
         }
 
-        static bool T299SelectValidSource(T297Ctx c, string layerId, out string beforeSource, out string afterSource)
+        static bool T299SelectValidSource(T297Ctx c)
         {
-            beforeSource = c.Mf.PatternSelectedSourceId;
-            afterSource = beforeSource;
-            bool selected;
-            ContextMenuStrip menu = T299OpenLayerMenu(c, layerId, out selected);
-            if (menu == null) return false;
-            ToolStripMenuItem sourceItem = null;
-            foreach (ToolStripItem it in menu.Items)
+            foreach (SourcePatternOption option in SourcePatternCatalog.List(c.Project, c.Doc))
             {
-                ToolStripMenuItem mi = it as ToolStripMenuItem;
-                if (mi == null || !mi.Enabled || !(mi.Tag is string)) continue;
-                SourcePatternOption o = SourcePatternCatalog.Find(c.Project, c.Doc, (string)mi.Tag);
-                if (o != null && o.State == SourcePatternState.Ok) { sourceItem = mi; break; }
+                if (option.State != SourcePatternState.Ok) continue;
+                c.Mf.SetMappingTool(SvMappingTool.Ordinary, markDirty: false);
+                ClickManagerSource(c.Mf, option.SheetId);
+                return c.Mf.PatternSelectedSourceId == option.SheetId;
             }
-            if (sourceItem == null) { try { menu.Close(); } catch { } return false; }
-            T299ClickMenu(menu, sourceItem);
-            afterSource = c.Mf.PatternSelectedSourceId;
-            return !string.IsNullOrEmpty(afterSource);
+            return false;
         }
 
         static void T299Refresh(T297Ctx c)
@@ -372,8 +363,9 @@ namespace StutterPro
             if (c == null) { T298Cleanup(null, fixture); return; }
             try
             {
-                string beforeSource, afterSource;
-                bool sourceSelected = T299SelectValidSource(c, "t299-layer-a", out beforeSource, out afterSource);
+                string beforeSource = c.Mf.PatternSelectedSourceId;
+                bool sourceSelected = T299SelectValidSource(c);
+                string afterSource = c.Mf.PatternSelectedSourceId;
                 Check("T299 hidden-create preselect actual valid source", sourceSelected
                     && !string.IsNullOrEmpty(afterSource)
                     && SourcePatternCatalog.Find(c.Project, c.Doc, afterSource) != null

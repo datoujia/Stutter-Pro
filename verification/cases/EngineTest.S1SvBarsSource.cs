@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
@@ -10,7 +9,7 @@ namespace StutterPro
 {
     static partial class EngineTest
     {
-        // T298/CR-060/065/066：真实 MainForm/BP 右键 Missing bar -> “更换源图案”。
+        // T298/CR-060/065/066：在映射管理器为缺源条恢复图案。
         sealed class T298BarSnap
         {
             public string Id, LayerId, SourceSheetId;
@@ -225,84 +224,28 @@ namespace StutterPro
             return c.Host.SourceMenuForHost;
         }
 
-        static ToolStripMenuItem T298RecoverParent(ContextMenuStrip menu)
+        static ContextMenuStrip OpenEmptyTrackMenu(T297Ctx c, string layerId, double time)
         {
-            return T298FindItem(menu.Items, "更换源图案");
+            c.Host.SourceMenuForHost.Close();
+            Paint(c.Pv);
+            PatternTrack layer = null;
+            foreach (PatternTrack track in c.Prod.LastGeometry.Tracks)
+                if (track.TrackId == layerId) { layer = track; break; }
+            if (layer == null) return c.Host.SourceMenuForHost;
+            int x = layer.Rect.Left + layer.Rect.Width / 2, y = (int)Math.Round(c.Pv.YOf(time));
+            RaiseMouse(c.Pv, "OnMouseDown", new MouseEventArgs(MouseButtons.Right, 1, x, y, 0));
+            RaiseMouse(c.Pv, "OnMouseUp", new MouseEventArgs(MouseButtons.Right, 1, x, y, 0));
+            Application.DoEvents();
+            return c.Host.SourceMenuForHost;
         }
 
-        static List<string> T298Candidates(T297Ctx c, out List<string> excluded)
+        static bool HasTopLevelPatternChoices(T297Ctx c, ContextMenuStrip menu)
         {
-            List<string> ok = new List<string>();
-            excluded = new List<string>();
-            if (c == null || c.Project == null || c.Doc == null) return ok;
-            IList<SourcePatternOption> opts = SourcePatternCatalog.List(c.Project, c.Doc);
-            foreach (SourcePatternOption o in opts)
-            {
-                if (o == null) continue;
-                if (o.State == SourcePatternState.Ok || o.State == SourcePatternState.Empty) ok.Add(o.SheetId);
-                else excluded.Add(o.SheetId);
-            }
-            return ok;
-        }
-
-        static void T298CheckCandidates(T297Ctx c, ToolStripMenuItem parent, bool expectEnabled)
-        {
-            List<string> excluded;
-            List<string> expected = T298Candidates(c, out excluded);
-            bool hasMissing = false, hasInvalid = false, hasCycle = false;
-            IList<SourcePatternOption> all = SourcePatternCatalog.List(c.Project, c.Doc);
-            foreach (SourcePatternOption o in all)
-            {
-                if (o == null) continue;
-                if (o.State == SourcePatternState.Missing) hasMissing = true;
-                if (o.State == SourcePatternState.Invalid) hasInvalid = true;
-                if (o.State == SourcePatternState.MapCycle) hasCycle = true;
-            }
-            Check("T298 fixture has Missing/Invalid/MapCycle states", hasMissing && hasInvalid && hasCycle,
-                "missing=" + hasMissing + " invalid=" + hasInvalid + " cycle=" + hasCycle);
-            List<string> actual = new List<string>();
-            if (parent != null)
-                foreach (ToolStripItem it in parent.DropDownItems)
-                {
-                    ToolStripMenuItem mi = it as ToolStripMenuItem;
-                    if (mi != null && mi.Tag is string) actual.Add((string)mi.Tag);
-                }
-            bool allExpected = true;
-            foreach (string id in expected) if (!actual.Contains(id)) allExpected = false;
-            bool anyExcluded = false;
-            foreach (string id in excluded) if (actual.Contains(id)) anyExcluded = true;
-            Check("T298 candidate parent exists", parent != null, parent == null ? "missing" : "");
-            Check("T298 candidates Ok/Empty", allExpected && actual.Count == expected.Count,
-                "expected=" + string.Join(",", expected.ToArray()) + " actual=" + string.Join(",", actual.ToArray()));
-            Check("T298 candidates exclude Missing/Invalid/MapCycle", !anyExcluded,
-                "excluded=" + string.Join(",", excluded.ToArray()) + " actual=" + string.Join(",", actual.ToArray()));
-            if (parent != null)
-                Check("T298 candidate parent enabled=" + expectEnabled, parent.Enabled == expectEnabled,
-                    "enabled=" + parent.Enabled);
-        }
-
-        static bool T298MenuClosedBeforeClick;
-        static bool T298ClickCandidate(ToolStripMenuItem parent, string sheetId)
-        {
-            if (parent == null) return false;
-            T298MenuClosedBeforeClick = false;
-            // Real WinForms menu click order: the parent ContextMenu closes (and its
-            // Closed handler clears SvTrackHost._recoverSession) before the child
-            // Click executes. Simulate that order explicitly; B's child must use the
-            // session/barId captured when the item was built, not the field.
-            ContextMenuStrip menu = parent.Owner as ContextMenuStrip;
-            if (menu != null && menu.Visible)
-            {
-                menu.Close();
-                Application.DoEvents();
-                T298MenuClosedBeforeClick = true;
-            }
-            foreach (ToolStripItem it in parent.DropDownItems)
-            {
-                ToolStripMenuItem mi = it as ToolStripMenuItem;
-                if (mi != null && mi.Tag is string && (string)mi.Tag == sheetId)
-                { mi.PerformClick(); Application.DoEvents(); return true; }
-            }
+            var sourceIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (SourcePatternOption option in SourcePatternCatalog.List(c.Project, c.Doc))
+                if (option != null) sourceIds.Add(option.SheetId);
+            foreach (ToolStripItem item in menu.Items)
+                if (item.Tag is string && sourceIds.Contains((string)item.Tag)) return true;
             return false;
         }
 
@@ -314,17 +257,6 @@ namespace StutterPro
             Paint(c.Pv);
         }
 
-        static void T298CheckPreserved(T297Ctx c, string barId, T298BarSnap snap, string expectedSource)
-        {
-            SvBarData b = T298ActiveBar(c, barId);
-            Check("T298 bar exists", b != null, barId);
-            if (b == null) return;
-            string diff = snap.Diff(b);
-            Check("T298 bar ID/Layer/Start/End/Rule/Snapshot/Detached preserved", diff == "", diff);
-            Check("T298 bar SourceSheetId updated", b.SourceSheetId == expectedSource,
-                "source=" + b.SourceSheetId + " expected=" + expectedSource);
-        }
-
         static void T298Cleanup(T297Ctx c, string fixture, params string[] extraFiles)
         {
             if (c != null && c.Mf != null) T297Cleanup(c);
@@ -333,566 +265,125 @@ namespace StutterPro
             if (!string.IsNullOrEmpty(fixture) && File.Exists(fixture)) { try { File.Delete(fixture); } catch { } }
         }
 
-        static void T298RunRecoverOk()
+        static void T298DropOnPattern(T297Ctx c, string barId, string sourceId)
         {
-            string fixture = T298CreateFixture();
-            if (fixture == null) return;
-            T297Ctx c = T298CreateContext(fixture);
-            if (c == null) { T298Cleanup(null, fixture); return; }
-            try
-            {
-                SvBarData bar = T298ActiveBar(c, "bar-short-only");
-                T298BarSnap snap = T298BarSnap.Capture(bar);
-                int undo0 = c.Undo.Count(c.Project, c.Doc.Id);
-                bool selected;
-                ContextMenuStrip menu = T298OpenMenu(c, "bar-short-only", out selected);
-                Check("T298 missing bar selected by real right-click", selected, "selected=" + selected);
-                ToolStripMenuItem parent = T298RecoverParent(menu);
-                T298CheckCandidates(c, parent, true);
-                List<string> excluded;
-                List<string> candidates = T298Candidates(c, out excluded);
-                string okId = candidates[0];
-                bool clicked = T298ClickCandidate(parent, okId);
-                Check("T298 choose Ok source clicked", clicked, "");
-                Check("T298 real menu Closed before Ok child click", T298MenuClosedBeforeClick, "");
-                T298Refresh(c);
-                T298CheckPreserved(c, "bar-short-only", snap, okId);
-                Check("T298 Ok recovery Dirty/Undo+1",
-                    c.Project.Dirty && c.Undo.Count(c.Project, c.Doc.Id) == undo0 + 1,
-                    "dirty=" + c.Project.Dirty + " undo=" + c.Undo.Count(c.Project, c.Doc.Id) + "/" + undo0);
-                bool undoHandled = T295C3ProcessCmdKey(c.Mf, Keys.Control | Keys.Z);
-                T298Refresh(c);
-                SvBarData afterUndo = T298ActiveBar(c, "bar-short-only");
-                Check("T298 Ctrl+Z restores Missing source",
-                    undoHandled && afterUndo != null && afterUndo.SourceSheetId == "t298-missing-source-id"
-                    && afterUndo.Detached == false && c.Undo.Count(c.Project, c.Doc.Id) == undo0,
-                    "handled=" + undoHandled + " source=" + (afterUndo == null ? "null" : afterUndo.SourceSheetId));
-
-                // Recover again after undo; save/reopen must keep the recovered source, not just Missing.
-                bool selected2;
-                ContextMenuStrip menu2 = T298OpenMenu(c, "bar-short-only", out selected2);
-                ToolStripMenuItem parent2 = T298RecoverParent(menu2);
-                T298CheckCandidates(c, parent2, true);
-                Check("T298 second recovery clicked", T298ClickCandidate(parent2, okId), "");
-                Check("T298 real menu Closed before second recover click", T298MenuClosedBeforeClick, "");
-                T298Refresh(c);
-                SvBarData afterSecond = T298ActiveBar(c, "bar-short-only");
-                T298BarSnap secondSnap = T298BarSnap.Capture(bar);
-                Check("T298 second recovery source/Dirty/Undo",
-                    afterSecond != null && afterSecond.SourceSheetId == okId && c.Project.Dirty
-                    && c.Undo.Count(c.Project, c.Doc.Id) == undo0 + 1
-                    && secondSnap.Diff(afterSecond) == "",
-                    afterSecond == null ? "null" : "source=" + afterSecond.SourceSheetId
-                    + " undo=" + c.Undo.Count(c.Project, c.Doc.Id) + "/" + (undo0 + 1));
-                string savePath = Path.Combine(T298FixtureDir(), "save_" + Guid.NewGuid().ToString("N") + ".svproj");
-                ProjectFile.Save(c.Project, savePath);
-                Doc reopened = ProjectFile.Load(savePath);
-                SvBarData rb = reopened == null || reopened.Beatmaps.Count == 0 ? null : T298BarInDoc(reopened.Beatmaps[0], "bar-short-only");
-                Check("T298 save/reopen keeps source recovery",
-                    rb != null && rb.SourceSheetId == okId && rb.Detached == false
-                    && secondSnap.Diff(rb) == "",
-                    rb == null ? "reopened null" : ("source=" + rb.SourceSheetId + " diff=" + secondSnap.Diff(rb)));
-                File.Delete(savePath);
-            }
-            finally { T298Cleanup(c, fixture); }
+            typeof(MainForm).GetMethod("DropMappingRows", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(c.Mf, new object[] { new[] { "bar:" + barId }, "pattern:" + sourceId });
+            T298Refresh(c);
         }
 
-        static void T298RunEmptyRestore()
+        static void T298RunManagerRecovery(T297Ctx c)
         {
-            string fixture = T298CreateFixture();
-            if (fixture == null) return;
-            T297Ctx c = T298CreateContext(fixture);
-            if (c == null) { T298Cleanup(null, fixture); return; }
-            try
+            const string barId = "bar-short-only";
+            SvBarData original = T298ActiveBar(c, barId);
+            T298BarSnap snapshot = T298BarSnap.Capture(original);
+            int undo = c.Undo.Count(c.Project, c.Doc.Id);
+            c.Mf.ConfirmMappingChangeForTest = (title, message) =>
             {
-                SvBarData bar = T298ActiveBar(c, "bar-short-only");
-                T298BarSnap snap = T298BarSnap.Capture(bar);
-                int undo0 = c.Undo.Count(c.Project, c.Doc.Id);
-                bool selected;
-                ContextMenuStrip menu = T298OpenMenu(c, "bar-short-only", out selected);
-                ToolStripMenuItem parent = T298RecoverParent(menu);
-                T298CheckCandidates(c, parent, true);
-                string emptyId = null;
-                foreach (ToolStripItem it in parent.DropDownItems)
+                Check("T298 manager recovery does not prompt for confirmation", false, title);
+                return false;
+            };
+            string activeSource = c.Host.SelectedSourceId;
+            var emptyMenu = OpenEmptyTrackMenu(c, original.LayerId, 700);
+            Check("T298 empty track menu omits pattern choices and keeps layer actions",
+                emptyMenu.Visible && !HasTopLevelPatternChoices(c, emptyMenu)
+                && T298FindItem(emptyMenu.Items, "图层左移一位") != null && c.Host.SelectedSourceId == activeSource, "");
+
+            bool selected;
+            var barMenu = T298OpenMenu(c, barId, out selected);
+            Check("T298 missing track bar menu keeps time editing and omits relink",
+                selected && barMenu.Visible && !HasTopLevelPatternChoices(c, barMenu)
+                && T298FindItem(barMenu.Items, "更换源图案") == null
+                && T298FindItem(barMenu.Items, "精确编辑开始/结束时间…") != null, "");
+            barMenu.Close();
+            Check("T298 opening and closing both track menus preserves bar and history",
+                T298ActiveBar(c, barId).SourceSheetId == snapshot.SourceSheetId
+                && snapshot.Diff(T298ActiveBar(c, barId)) == ""
+                && c.Undo.Count(c.Project, c.Doc.Id) == undo && !c.Project.Dirty, "");
+
+            var ok = c.Project.Sheets[0];
+            var empty = c.Project.Sheets[1];
+            var invalid = c.Project.Sheets[2];
+            var cycle = c.Project.Sheets[3];
+            foreach (var bad in new[] { invalid.Id, cycle.Id, "removed-pattern" })
+            {
+                T298DropOnPattern(c, barId, bad);
+                var current = T298ActiveBar(c, barId);
+                Check("T298 drop on invalid or absent source is atomic " + bad,
+                    current.SourceSheetId == snapshot.SourceSheetId && snapshot.Diff(current) == ""
+                    && c.Undo.Count(c.Project, c.Doc.Id) == undo && !c.Project.Dirty, "");
+            }
+
+            c.Doc.SvUnsupported = true;
+            T298DropOnPattern(c, barId, ok.Id);
+            Check("T298 unsupported SV data rejects manager recovery",
+                T298ActiveBar(c, barId).SourceSheetId == snapshot.SourceSheetId
+                && c.Undo.Count(c.Project, c.Doc.Id) == undo, "");
+            c.Doc.SvUnsupported = false;
+            T298Refresh(c);
+
+            empty.Name = ok.Name;
+            T298Refresh(c);
+            foreach (var target in new[] { ok, empty })
+            {
+                T298DropOnPattern(c, barId, target.Id);
+                var result = T298ActiveBar(c, barId);
+                var preview = FindBar(c.Prod.LastGeometry, barId);
+                Check("T298 manager drop selects exact ID among identically named patterns",
+                    result.SourceSheetId == target.Id && result.MappingGroupId == "" && snapshot.Diff(result) == ""
+                    && c.Project.Dirty && c.Undo.Count(c.Project, c.Doc.Id) == undo + 1, target.Id);
+                Check("T298 manager recovery updates the preview state",
+                    preview != null && preview.State == (target == ok ? PreviewBarSourceState.Linked : PreviewBarSourceState.Empty),
+                    preview == null ? "" : preview.State.ToString());
+                if (target == empty)
                 {
-                    ToolStripMenuItem mi = it as ToolStripMenuItem;
-                    if (mi == null || !(mi.Tag is string)) continue;
-                    SourcePatternOption o = SourcePatternCatalog.Find(c.Project, c.Doc, (string)mi.Tag);
-                    if (o != null && o.State == SourcePatternState.Empty) { emptyId = o.SheetId; break; }
-                }
-                Check("T298 empty candidate exists", emptyId != null, "");
-                if (emptyId == null) return;
-                Check("T298 choose Empty source clicked", T298ClickCandidate(parent, emptyId), "");
-                Check("T298 real menu Closed before Empty child click", T298MenuClosedBeforeClick, "");
-                T298Refresh(c);
-                T298CheckPreserved(c, "bar-short-only", snap, emptyId);
-                SvBarData afterEmpty = T298ActiveBar(c, "bar-short-only");
-                PreviewBarSnapshot bs = FindBar(c.Prod.LastGeometry, "bar-short-only");
-                Check("T298 empty source state text", afterEmpty != null && !afterEmpty.Detached
-                    && bs != null && bs.State == PreviewBarSourceState.Empty
-                    && bs.StatusText.IndexOf("源图案为空", StringComparison.Ordinal) >= 0,
-                    bs == null ? "bar snapshot null" : ("state=" + bs.State + " status=" + bs.StatusText));
-                int undoAfterEmpty = c.Undo.Count(c.Project, c.Doc.Id);
-                Sheet emptySheet = c.Project.FindSheetById(emptyId);
-                Check("T298 empty sheet exists", emptySheet != null, "");
-                if (emptySheet != null)
-                {
-                    PatternTable main = emptySheet.Current;
-                    main.Base = 1.0;
-                    main.KeepAvg = false;
-                    main.Rows.Add(new NormalRow("1", "2"));
-                    MethodInfo recompute = typeof(MainForm).GetMethod("Recompute", BindingFlags.Instance | BindingFlags.NonPublic);
-                    if (recompute != null) recompute.Invoke(c.Mf, null);
+                    target.Current.Base = 1;
+                    target.Current.KeepAvg = false;
+                    target.Current.Rows.Add(new NormalRow("1", "2"));
                     T298Refresh(c);
-                    SvBarData afterRestore = T298ActiveBar(c, "bar-short-only");
-                    bs = FindBar(c.Prod.LastGeometry, "bar-short-only");
-                    Check("T298 real main table restore makes Linked without bar write",
-                        afterRestore != null && afterRestore.SourceSheetId == emptyId && !afterRestore.Detached
-                        && bs != null && bs.State == PreviewBarSourceState.Linked
-                        && c.Undo.Count(c.Project, c.Doc.Id) == undoAfterEmpty,
-                        bs == null ? "bar snapshot null" : ("state=" + bs.State + " source=" + afterRestore.SourceSheetId));
+                    preview = FindBar(c.Prod.LastGeometry, barId);
+                    Check("T298 filling the empty pattern restores Linked without a mapping transaction",
+                        preview != null && preview.State == PreviewBarSourceState.Linked
+                        && c.Undo.Count(c.Project, c.Doc.Id) == undo + 1, "");
                 }
+                Check("T298 Ctrl+Z undoes one manager transaction",
+                    T295C3ProcessCmdKey(c.Mf, Keys.Control | Keys.Z) && c.Undo.Count(c.Project, c.Doc.Id) == undo
+                    && T298ActiveBar(c, barId).SourceSheetId == snapshot.SourceSheetId, "");
             }
-            finally { T298Cleanup(c, fixture); }
-        }
 
-        static void T298RunCancelAndUnsupported()
-        {
-            string fixture = T298CreateFixture();
-            if (fixture == null) return;
-            T297Ctx c = T298CreateContext(fixture);
-            if (c == null) { T298Cleanup(null, fixture); return; }
+            typeof(MainForm).GetMethod("DuplicateBeatmapTab", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(c.Mf, new object[] { 0 });
+            Application.DoEvents();
+            BeatmapDoc duplicate = c.Mf.CurrentBeatmapDoc();
+            Check("T298 duplicate beatmap has its own mapping state", duplicate != null && duplicate != c.Doc, "");
+            if (duplicate == null || duplicate == c.Doc) return;
+            T298DropOnPattern(c, barId, ok.Id);
+            Check("T298 manager recovery applies to the active duplicate only",
+                T298BarInDoc(duplicate, barId).SourceSheetId == ok.Id
+                && T298BarInDoc(c.Doc, barId).SourceSheetId == snapshot.SourceSheetId
+                && c.Undo.Count(c.Project, c.Doc.Id) == undo, "");
+
+            string savedPath = Path.Combine(T298FixtureDir(), "saved_" + Guid.NewGuid().ToString("N") + ".svproj");
             try
             {
-                SvBarData bar0 = T298ActiveBar(c, "bar-short-only");
-                T298BarSnap snap = T298BarSnap.Capture(bar0);
-                int undo0 = c.Undo.Count(c.Project, c.Doc.Id);
-                bool selected;
-                ContextMenuStrip menu = T298OpenMenu(c, "bar-short-only", out selected);
-                ToolStripMenuItem parent = T298RecoverParent(menu);
-                T298CheckCandidates(c, parent, true);
-                menu.Close();
-                Application.DoEvents();
-                T298Refresh(c);
-                SvBarData afterClose = T298ActiveBar(c, "bar-short-only");
-                Check("T298 menu close zero write", snap.Diff(afterClose) == ""
-                    && afterClose.SourceSheetId == "t298-missing-source-id"
-                    && c.Undo.Count(c.Project, c.Doc.Id) == undo0,
-                    snap.Diff(afterClose) + " source=" + (afterClose == null ? "null" : afterClose.SourceSheetId));
-
-                // Esc actual key while menu open.
-                menu = T298OpenMenu(c, "bar-short-only", out selected);
-                parent = T298RecoverParent(menu);
-                bool escSent = false;
-                PostMessage(menu.Handle, 0x0100, (IntPtr)(int)Keys.Escape, IntPtr.Zero);
-                PostMessage(menu.Handle, 0x0101, (IntPtr)(int)Keys.Escape, IntPtr.Zero);
-                Application.DoEvents();
-                escSent = !menu.Visible;
-                if (menu.Visible)
-                {
-                    try { menu.Close(ToolStripDropDownCloseReason.Keyboard); } catch { try { menu.Close(); } catch { } }
-                }
-                bool menuClosed = !menu.Visible;
-                T298Refresh(c);
-                SvBarData afterEsc = T298ActiveBar(c, "bar-short-only");
-                Check("T298 Esc/menu cancel close", menuClosed,
-                    "escSent=" + escSent + " closed=" + menuClosed);
-                Check("T298 Esc/menu close preserves bar/Undo", snap.Diff(afterEsc) == ""
-                    && afterEsc.SourceSheetId == "t298-missing-source-id"
-                    && c.Undo.Count(c.Project, c.Doc.Id) == undo0,
-                    snap.Diff(afterEsc));
-
-                // Unsupported: no recovery entry.
-                c.Doc.SvUnsupported = true;
-                Paint(c.Pv);
-                bool selectedUnsupported;
-                ContextMenuStrip um = T298OpenMenu(c, "bar-short-only", out selectedUnsupported);
-                Check("T298 unsupported no recovery parent", T298RecoverParent(um) == null,
-                    T298RecoverParent(um) == null ? "" : "parent present");
-                try { um.Close(); } catch { }
-                c.Doc.SvUnsupported = false;
-
-                // Empty selection/base: clear the committed selection, create actual menu.
-                c.Mf.SetSelectedMappings(null);
-                Paint(c.Pv);
-                ContextMenuStrip emptyMenu = c.Host.CreateSourceMenuForTest();
-                Check("T298 empty/base selection no recovery parent", T298RecoverParent(emptyMenu) == null,
-                    T298RecoverParent(emptyMenu) == null ? "" : "parent present");
-                try { emptyMenu.Close(); } catch { }
+                ProjectFile.Save(c.Project, savedPath);
+                Doc reopened = ProjectFile.Load(savedPath);
+                Check("T298 save/reopen preserves active recovery and the original missing source",
+                    reopened != null && reopened.Beatmaps.Count == 2
+                    && T298BarInDoc(reopened.Beatmaps[0], barId).SourceSheetId == snapshot.SourceSheetId
+                    && T298BarInDoc(reopened.Beatmaps[1], barId).SourceSheetId == ok.Id, "");
             }
-            finally { T298Cleanup(c, fixture); }
-        }
-
-        static void T298RunTargetAndSourceStale()
-        {
-            string fixture = T298CreateFixture();
-            if (fixture == null) return;
-            T297Ctx c = T298CreateContext(fixture);
-            if (c == null) { T298Cleanup(null, fixture); return; }
-            try
-            {
-                SvBarData bar0 = T298ActiveBar(c, "bar-short-only");
-                T298BarSnap snap = T298BarSnap.Capture(bar0);
-                int undo0 = c.Undo.Count(c.Project, c.Doc.Id);
-                bool selected;
-                ContextMenuStrip menu = T298OpenMenu(c, "bar-short-only", out selected);
-                ToolStripMenuItem parent = T298RecoverParent(menu);
-                T298CheckCandidates(c, parent, true);
-                List<string> excluded;
-                List<string> candidates = T298Candidates(c, out excluded);
-                string okId = candidates[0];
-                MethodInfo newTab = typeof(MainForm).GetMethod("NewBeatmapTab", BindingFlags.Instance | BindingFlags.NonPublic);
-                if (newTab != null) newTab.Invoke(c.Mf, null);
-                Application.DoEvents();
-                try { T298ClickCandidate(parent, okId); } catch { }
-                T298Refresh(c);
-                SvBarData afterTab = T298BarInDoc(c.Doc, "bar-short-only");
-                Check("T298 target tab switch stale zero write", snap.Diff(afterTab) == ""
-                    && afterTab.SourceSheetId == "t298-missing-source-id"
-                    && c.Undo.Count(c.Project, c.Doc.Id) == undo0,
-                    snap.Diff(afterTab) + " source=" + (afterTab == null ? "null" : afterTab.SourceSheetId));
-
-                // Source invalidation after menu open: remove candidate sheet, click stale candidate.
-                T297Ctx c2 = T298CreateContext(fixture);
-                if (c2 == null) { T298Cleanup(null, fixture); return; }
-                try
-                {
-                    SvBarData b2 = T298ActiveBar(c2, "bar-short-only");
-                    T298BarSnap snap2 = T298BarSnap.Capture(b2);
-                    int undo2 = c2.Undo.Count(c2.Project, c2.Doc.Id);
-                    bool sel2;
-                    ContextMenuStrip m2 = T298OpenMenu(c2, "bar-short-only", out sel2);
-                    ToolStripMenuItem p2 = T298RecoverParent(m2);
-                    T298CheckCandidates(c2, p2, true);
-                    List<string> ex2;
-                    List<string> cand2 = T298Candidates(c2, out ex2);
-                    string victim = cand2[0];
-                    if (c2.Project.FindSheetById(victim) != null)
-                        c2.Project.Sheets.Remove(c2.Project.FindSheetById(victim));
-                    try { T298ClickCandidate(p2, victim); } catch { }
-                    T298Refresh(c2);
-                    SvBarData afterInvalid = T298ActiveBar(c2, "bar-short-only");
-                    Check("T298 source invalid after open zero write", snap2.Diff(afterInvalid) == ""
-                        && afterInvalid.SourceSheetId == "t298-missing-source-id"
-                        && c2.Undo.Count(c2.Project, c2.Doc.Id) == undo2,
-                        snap2.Diff(afterInvalid) + " source=" + (afterInvalid == null ? "null" : afterInvalid.SourceSheetId));
-                }
-                finally { T298Cleanup(c2, null); }
-            }
-            finally { T298Cleanup(c, fixture); }
-        }
-
-        static void T298RunDuplicateTabIsolation()
-        {
-            string fixture = T298CreateFixture();
-            if (fixture == null) return;
-            T297Ctx c = T298CreateContext(fixture);
-            if (c == null) { T298Cleanup(null, fixture); return; }
-            try
-            {
-                SvBarData original = T298ActiveBar(c, "bar-short-only");
-                string originalSource = original.SourceSheetId;
-                int originalUndo = c.Undo.Count(c.Project, c.Doc.Id);
-                MethodInfo dup = typeof(MainForm).GetMethod("DuplicateBeatmapTab", BindingFlags.Instance | BindingFlags.NonPublic);
-                if (dup != null) dup.Invoke(c.Mf, new object[] { 0 });
-                Application.DoEvents();
-                BeatmapDoc active = c.Mf.CurrentBeatmapDoc();
-                Check("T298 duplicate tab active", active != null && !ReferenceEquals(active, c.Doc), "");
-                if (active == null) return;
-                SvBarData activeBar = T298BarInDoc(active, "bar-short-only");
-                T298BarSnap snap = T298BarSnap.Capture(activeBar);
-                bool selected;
-                ContextMenuStrip menu = T298OpenMenu(c, "bar-short-only", out selected);
-                ToolStripMenuItem parent = T298RecoverParent(menu);
-                Check("T298 duplicate tab recovery parent", parent != null, "");
-                List<string> candidates = new List<string>();
-                IList<SourcePatternOption> opts = SourcePatternCatalog.List(c.Project, active);
-                foreach (SourcePatternOption o in opts)
-                    if (o != null && (o.State == SourcePatternState.Ok || o.State == SourcePatternState.Empty)) candidates.Add(o.SheetId);
-                string okId = candidates.Count > 0 ? candidates[0] : null;
-                Check("T298 duplicate tab candidate", okId != null, "");
-                if (okId != null)
-                {
-                    Check("T298 duplicate tab click", T298ClickCandidate(parent, okId), "");
-                    Check("T298 real menu Closed before duplicate child click", T298MenuClosedBeforeClick, "");
-                    T298Refresh(c);
-                    SvBarData activeAfter = T298BarInDoc(active, "bar-short-only");
-                    SvBarData origAfter = T298BarInDoc(c.Doc, "bar-short-only");
-                    Check("T298 duplicate tab changes only active doc",
-                        activeAfter != null && activeAfter.SourceSheetId == okId && snap.Diff(activeAfter) == ""
-                        && origAfter != null && origAfter.SourceSheetId == originalSource
-                        && c.Undo.Count(c.Project, c.Doc.Id) == originalUndo,
-                        "active=" + (activeAfter == null ? "null" : activeAfter.SourceSheetId)
-                        + " original=" + (origAfter == null ? "null" : origAfter.SourceSheetId));
-                }
-            }
-            finally { T298Cleanup(c, fixture); }
-        }
-
-        static void T298RunProjectStale()
-        {
-            string fixture = T298CreateFixture();
-            if (fixture == null) return;
-            T297Ctx c = T298CreateContext(fixture);
-            if (c == null) { T298Cleanup(null, fixture); return; }
-            try
-            {
-                SvBarData bar = T298ActiveBar(c, "bar-short-only");
-                T298BarSnap snap = T298BarSnap.Capture(bar);
-                int undo0 = c.Undo.Count(c.Project, c.Doc.Id);
-                bool selected;
-                ContextMenuStrip menu = T298OpenMenu(c, "bar-short-only", out selected);
-                ToolStripMenuItem parent = T298RecoverParent(menu);
-                T298CheckCandidates(c, parent, true);
-                List<string> excluded;
-                List<string> candidates = T298Candidates(c, out excluded);
-                string okId = candidates[0];
-                MethodInfo newDoc = typeof(MainForm).GetMethod("NewDoc", BindingFlags.Instance | BindingFlags.NonPublic);
-                if (newDoc != null) newDoc.Invoke(c.Mf, null);
-                Application.DoEvents();
-                try { T298ClickCandidate(parent, okId); } catch { }
-                SvBarData after = T298BarInDoc(c.Doc, "bar-short-only");
-                Check("T298 project switch stale zero write", snap.Diff(after) == ""
-                    && after.SourceSheetId == "t298-missing-source-id"
-                    && c.Undo.Count(c.Project, c.Doc.Id) == undo0,
-                    snap.Diff(after) + " source=" + (after == null ? "null" : after.SourceSheetId));
-            }
-            finally { T298Cleanup(c, fixture); }
-        }
-
-        static string T298CreateSameNameFixture()
-        {
-            string baseFixture = Path.Combine(FixtureRoot, "projects", "host_bars_short_only.svproj");
-            if (!File.Exists(baseFixture)) { Check("T298 same-name base fixture exists", false, baseFixture); return null; }
-            Doc p = ProjectFile.Load(baseFixture);
-            if (p == null || p.Beatmaps == null || p.Beatmaps.Count == 0) return null;
-            p.Sheets.Clear();
-            Sheet ok = new Sheet("T298 Same Source");
-            PatternTable okTable = new PatternTable("数据表 1");
-            okTable.Base = 1.0; okTable.KeepAvg = false;
-            okTable.Rows.Add(new NormalRow("1", "2"));
-            ok.Tables.Add(okTable);
-            Sheet empty = new Sheet("T298 Same Source");
-            empty.Tables.Add(new PatternTable("数据表 1"));
-            p.Sheets.Add(ok);
-            p.Sheets.Add(empty);
-            p.Sheets.Add(T298InvalidSheet());
-            p.Sheets.Add(T298CycleSheet());
-
-            SvBarData bar = null;
-            foreach (SvLayerData l in p.Beatmaps[0].SvLayers)
-                if (l != null && l.Bars != null)
-                    foreach (SvBarData b in l.Bars)
-                        if (b != null && b.Id == "bar-short-only") { bar = b; break; }
-            if (bar == null) { Check("T298 same-name fixture bar", false, ""); return null; }
-            bar.SourceSheetId = "t298-same-missing-source";
-            bar.Detached = false; bar.Snapshot = null; bar.RuleOverride = SvRuleKind.KeepBase;
-            p.Dirty = false;
-            string path = Path.Combine(T298FixtureDir(), "same_" + Guid.NewGuid().ToString("N") + ".svproj");
-            ProjectFile.Save(p, path);
-            return path;
-        }
-
-        static void T298SameIds(T297Ctx c, out string okId, out string emptyId)
-        {
-            okId = null; emptyId = null;
-            if (c == null || c.Project == null || c.Project.Sheets == null) return;
-            foreach (Sheet s in c.Project.Sheets)
-            {
-                if (s == null || !string.Equals(s.Name, "T298 Same Source", StringComparison.Ordinal)) continue;
-                SourcePatternOption o = SourcePatternCatalog.Find(c.Project, c.Doc, s.Id);
-                if (o == null) continue;
-                if (o.State == SourcePatternState.Ok) okId = s.Id;
-                else if (o.State == SourcePatternState.Empty) emptyId = s.Id;
-            }
-        }
-
-        static ToolStripMenuItem T298FindByTag(ToolStripItemCollection items, string tag)
-        {
-            if (items == null) return null;
-            foreach (ToolStripItem it in items)
-            {
-                ToolStripMenuItem mi = it as ToolStripMenuItem;
-                if (mi != null && mi.Tag is string && (string)mi.Tag == tag) return mi;
-            }
-            return null;
-        }
-
-        static void T298RunSameNameMenu()
-        {
-            string fixture = T298CreateSameNameFixture();
-            if (fixture == null) return;
-            T297Ctx c = T298CreateContext(fixture);
-            if (c == null) { T298Cleanup(null, fixture); return; }
-            try
-            {
-                string okId, emptyId;
-                T298SameIds(c, out okId, out emptyId);
-                Check("T298 same-name fixture has Ok/Empty", okId != null && emptyId != null,
-                    "ok=" + okId + " empty=" + emptyId);
-                if (okId == null || emptyId == null) return;
-                string shortOk = okId.Length <= 8 ? okId : okId.Substring(0, 8);
-                string shortEmpty = emptyId.Length <= 8 ? emptyId : emptyId.Substring(0, 8);
-                SvBarData bar = T298ActiveBar(c, "bar-short-only");
-                T298BarSnap snap = T298BarSnap.Capture(bar);
-                int undo0 = c.Undo.Count(c.Project, c.Doc.Id);
-                bool selected;
-                ContextMenuStrip menu = T298OpenMenu(c, "bar-short-only", out selected);
-                ToolStripMenuItem normalOk = T298FindByTag(menu.Items, okId);
-                ToolStripMenuItem normalEmpty = T298FindByTag(menu.Items, emptyId);
-                Check("T298 normal source menu two same-name rows",
-                    normalOk != null && normalEmpty != null && normalOk.Text != normalEmpty.Text,
-                    "ok=" + (normalOk == null ? "null" : normalOk.Text)
-                    + " empty=" + (normalEmpty == null ? "null" : normalEmpty.Text));
-                Check("T298 normal source rows include short IDs",
-                    normalOk != null && normalOk.Text.IndexOf(shortOk, StringComparison.Ordinal) >= 0
-                    && normalEmpty != null && normalEmpty.Text.IndexOf(shortEmpty, StringComparison.Ordinal) >= 0,
-                    "shortOk=" + shortOk + " shortEmpty=" + shortEmpty);
-                Check("T298 normal Empty row has empty marker",
-                    normalEmpty != null && normalEmpty.Text.IndexOf("源图案为空", StringComparison.Ordinal) >= 0,
-                    normalEmpty == null ? "null" : normalEmpty.Text);
-
-                ToolStripMenuItem parent = T298RecoverParent(menu);
-                T298CheckCandidates(c, parent, true);
-                List<string> excluded;
-                List<string> expected = T298Candidates(c, out excluded);
-                bool orderOk = parent != null && parent.DropDownItems.Count == expected.Count;
-                for (int i = 0; orderOk && i < expected.Count; i++)
-                {
-                    ToolStripMenuItem mi = parent.DropDownItems[i] as ToolStripMenuItem;
-                    orderOk = mi != null && mi.Tag is string && (string)mi.Tag == expected[i];
-                }
-                Check("T298 recovery candidate order/IDs complete", orderOk,
-                    "expected=" + string.Join(",", expected.ToArray()));
-                ToolStripMenuItem recOk = T298FindByTag(parent == null ? null : parent.DropDownItems, okId);
-                ToolStripMenuItem recEmpty = T298FindByTag(parent == null ? null : parent.DropDownItems, emptyId);
-                Check("T298 recovery same-name rows distinguishable",
-                    recOk != null && recEmpty != null && recOk.Text != recEmpty.Text,
-                    "ok=" + (recOk == null ? "null" : recOk.Text) + " empty=" + (recEmpty == null ? "null" : recEmpty.Text));
-                Check("T298 recovery same-name rows include short IDs",
-                    recOk != null && recOk.Text.IndexOf(shortOk, StringComparison.Ordinal) >= 0
-                    && recEmpty != null && recEmpty.Text.IndexOf(shortEmpty, StringComparison.Ordinal) >= 0,
-                    "shortOk=" + shortOk + " shortEmpty=" + shortEmpty);
-                Check("T298 recovery Empty row has empty marker",
-                    recEmpty != null && recEmpty.Text.IndexOf("源图案为空", StringComparison.Ordinal) >= 0,
-                    recEmpty == null ? "null" : recEmpty.Text);
-
-                menu.Close();
-                Application.DoEvents();
-                T298Refresh(c);
-                SvBarData afterCancel = T298ActiveBar(c, "bar-short-only");
-                Check("T298 same-name cancel zero write", snap.Diff(afterCancel) == ""
-                    && afterCancel.SourceSheetId == "t298-same-missing-source"
-                    && c.Undo.Count(c.Project, c.Doc.Id) == undo0,
-                    snap.Diff(afterCancel));
-            }
-            finally { T298Cleanup(c, fixture); }
-        }
-
-        static void T298RunSameNameSelect(string which)
-        {
-            string fixture = T298CreateSameNameFixture();
-            if (fixture == null) return;
-            T297Ctx c = T298CreateContext(fixture);
-            if (c == null) { T298Cleanup(null, fixture); return; }
-            try
-            {
-                string okId, emptyId;
-                T298SameIds(c, out okId, out emptyId);
-                if (okId == null || emptyId == null) { Check("T298 same-name select fixture", false, ""); return; }
-                string target = which == "Empty" ? emptyId : okId;
-                string other = which == "Empty" ? okId : emptyId;
-                SvBarData bar = T298ActiveBar(c, "bar-short-only");
-                T298BarSnap snap = T298BarSnap.Capture(bar);
-                int undo0 = c.Undo.Count(c.Project, c.Doc.Id);
-                bool selected;
-                ContextMenuStrip menu = T298OpenMenu(c, "bar-short-only", out selected);
-                ToolStripMenuItem parent = T298RecoverParent(menu);
-                T298CheckCandidates(c, parent, true);
-                Check("T298 same-name " + which + " clicked", T298ClickCandidate(parent, target), "");
-                Check("T298 real menu Closed before same-name " + which + " click", T298MenuClosedBeforeClick, "");
-                T298Refresh(c);
-                SvBarData after = T298ActiveBar(c, "bar-short-only");
-                Check("T298 same-name " + which + " writes exact full SheetId",
-                    after != null && after.SourceSheetId == target && after.SourceSheetId != other
-                    && snap.Diff(after) == "",
-                    after == null ? "null" : ("source=" + after.SourceSheetId + " other=" + other));
-                PreviewBarSnapshot bs = FindBar(c.Prod.LastGeometry, "bar-short-only");
-                if (which == "Empty")
-                    Check("T298 same-name Empty shows Empty",
-                        bs != null && bs.State == PreviewBarSourceState.Empty
-                        && bs.StatusText.IndexOf("源图案为空", StringComparison.Ordinal) >= 0,
-                        bs == null ? "bar snapshot null" : ("state=" + bs.State + " status=" + bs.StatusText));
-                else
-                    Check("T298 same-name Ok shows Linked",
-                        bs != null && bs.State == PreviewBarSourceState.Linked,
-                        bs == null ? "bar snapshot null" : ("state=" + bs.State + " status=" + bs.StatusText));
-                Check("T298 same-name " + which + " Dirty/Undo+1",
-                    c.Project.Dirty && c.Undo.Count(c.Project, c.Doc.Id) == undo0 + 1,
-                    "dirty=" + c.Project.Dirty + " undo=" + c.Undo.Count(c.Project, c.Doc.Id) + "/" + undo0);
-                string savePath = Path.Combine(T298FixtureDir(), "same_save_" + Guid.NewGuid().ToString("N") + ".svproj");
-                ProjectFile.Save(c.Project, savePath);
-                Doc reopened = ProjectFile.Load(savePath);
-                SvBarData rb = reopened == null || reopened.Beatmaps.Count == 0 ? null : T298BarInDoc(reopened.Beatmaps[0], "bar-short-only");
-                Check("T298 same-name " + which + " save/reopen exact SheetId",
-                    rb != null && rb.SourceSheetId == target && rb.SourceSheetId != other,
-                    rb == null ? "reopened null" : ("source=" + rb.SourceSheetId));
-                File.Delete(savePath);
-                bool undoHandled = T295C3ProcessCmdKey(c.Mf, Keys.Control | Keys.Z);
-                T298Refresh(c);
-                SvBarData afterUndo = T298ActiveBar(c, "bar-short-only");
-                Check("T298 same-name " + which + " Ctrl+Z restores Missing",
-                    undoHandled && afterUndo != null && afterUndo.SourceSheetId == "t298-same-missing-source"
-                    && c.Undo.Count(c.Project, c.Doc.Id) == undo0,
-                    "handled=" + undoHandled + " source=" + (afterUndo == null ? "null" : afterUndo.SourceSheetId));
-            }
-            finally { T298Cleanup(c, fixture); }
-        }
-
-        static void T298RunSameNameRegression()
-        {
-            T298RunSameNameMenu();
-            T298RunSameNameSelect("Empty");
-            T298RunSameNameSelect("Ok");
-        }
-
-        static void T298RunNoCandidates()
-        {
-            string fixture = T298CreateFixture();
-            if (fixture == null) return;
-            T297Ctx c = T298CreateContext(fixture);
-            if (c == null) { T298Cleanup(null, fixture); return; }
-            try
-            {
-                List<Sheet> keep = new List<Sheet>();
-                foreach (Sheet s in c.Project.Sheets)
-                {
-                    SourcePatternOption o = s == null ? null : SourcePatternCatalog.Find(c.Project, c.Doc, s.Id);
-                    if (o != null && (o.State == SourcePatternState.Ok || o.State == SourcePatternState.Empty)) continue;
-                    keep.Add(s);
-                }
-                c.Project.Sheets.Clear();
-                c.Project.Sheets.AddRange(keep);
-                T298Refresh(c);
-                bool selected;
-                ContextMenuStrip menu = T298OpenMenu(c, "bar-short-only", out selected);
-                ToolStripMenuItem parent = T298RecoverParent(menu);
-                T298CheckCandidates(c, parent, false);
-            }
-            finally { T298Cleanup(c, fixture); }
+            finally { if (File.Exists(savedPath)) File.Delete(savedPath); }
         }
 
         static void RunSection_75()
         {
-            Console.WriteLine("---- 75. T298 missing source recovery ----");
-            T298RunRecoverOk();
-            T298RunEmptyRestore();
-            T298RunCancelAndUnsupported();
-            T298RunTargetAndSourceStale();
-            T298RunProjectStale();
-            T298RunDuplicateTabIsolation();
-            T298RunSameNameRegression();
-            T298RunNoCandidates();
+            Console.WriteLine("---- 75. T298 missing source recovery from Mapping Manager ----");
+            string fixture = T298CreateFixture();
+            if (fixture == null) return;
+            T297Ctx c = T298CreateContext(fixture);
+            try { if (c != null) T298RunManagerRecovery(c); }
+            finally { T298Cleanup(c, fixture); }
         }
     }
 }

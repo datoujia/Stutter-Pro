@@ -98,7 +98,7 @@ namespace StutterPro
     }
 
     /// <summary>
-    /// 右侧 SV 轨道宿主：04A 只提供宿主、空态、来源菜单；04B 在其上接入轨道控件。
+    /// 右侧 SV 轨道宿主，提供轨道控件、空态、当前源图案和右键操作。
     /// 不复制 BP 时间轴，不改 BP 原谱绘制；所有横向宽度由 MainForm 的 UpdateSvTrackWidth 预算。
     /// </summary>
     internal sealed partial class SvTrackHost : Control
@@ -122,7 +122,7 @@ namespace StutterPro
             _sourceMenu = Ui.CreateContextMenu();
             _sourceMenu.Font = Ui.SmallFont;
             _sourceMenu.ShowItemToolTips = true;
-            _sourceMenu.Closed += delegate { ClearRecoverSession(); ClearLayerSession(); ClearDetachSession(); ClearRuleSession(); };
+            _sourceMenu.Closed += delegate { ClearLayerSession(); ClearDetachSession(); ClearRuleSession(); };
         }
 
         /// <summary>按需创建已绑定当前 project+BeatmapDoc 的 provider；无谱面时返回 null。</summary>
@@ -205,7 +205,6 @@ namespace StutterPro
         internal void ResetTransientState(bool preserveMappingSource = false)
         {
             if (!preserveMappingSource) SetMappingSource("", "");
-            ClearRecoverSession();
             ClearLayerSession();
             ClearDetachSession();
             ClearRuleSession();
@@ -226,7 +225,6 @@ namespace StutterPro
         internal void ShowSourceMenuAt(Point screen, string contextLayerId)
         {
             if (IsDisposed) return;
-            PrepareRecoverSession();
             PrepareLayerSession(contextLayerId);
             PrepareDetachSession();
             PrepareRuleSession();
@@ -235,7 +233,6 @@ namespace StutterPro
         }
         internal ContextMenuStrip CreateSourceMenuForTest()
         {
-            PrepareRecoverSession();
             PrepareLayerSession();
             PrepareDetachSession();
             PrepareRuleSession();
@@ -258,7 +255,6 @@ namespace StutterPro
             base.OnMouseUp(e);
             if (e.Button == MouseButtons.Right)
             {
-                PrepareRecoverSession();
                 PrepareLayerSession();
                 PrepareDetachSession();
                 PrepareRuleSession();
@@ -414,31 +410,6 @@ namespace StutterPro
             if (bm == null) { AddDisabled(L.T("尚未打开谱面", "No beatmap open")); AddTimeEditItem(); return; }
             if (bm.SvUnsupported) { AddDisabled(L.T("未知 SV 数据版本，只读", "Unsupported SV data version (read-only)")); AddTimeEditItem(); return; }
 
-            IList<SourcePatternOption> options = SourcePatternCatalog.List(project, bm);
-            Dictionary<string, string> labels = BuildSourceOptionLabels(options);
-            if (options.Count == 0) AddDisabled(L.T("暂无图案源", "No source patterns"));
-            foreach (SourcePatternOption option in options)
-            {
-                if (option == null) continue;
-                string text;
-                if (!labels.TryGetValue(option.SheetId ?? "", out text) || string.IsNullOrEmpty(text))
-                    text = option.DisplayName;
-                ToolStripMenuItem item = new ToolStripMenuItem(text);
-                item.Tag = option.SheetId;
-                item.Enabled = option.State == SourcePatternState.Ok || option.State == SourcePatternState.Empty;
-                item.ToolTipText = SourceTooltip(option);
-                string selectedId = option.SheetId;
-                if (item.Enabled) item.Click += delegate
-                {
-                    SetMappingSource(selectedId, "");
-                    // Selecting a source is transient. Remember its accompanying tool for the next save.
-                    if (_owner.MappingTool != SvMappingTool.Batch) _owner.SetMappingTool(SvMappingTool.Ordinary, markDirty: false);
-                };
-                _sourceMenu.Items.Add(item);
-            }
-
-            _sourceMenu.Items.Add(new ToolStripSeparator());
-
             if (_owner.SelectedMappingIds.Count > 0)
             {
                 ToolStripMenuItem del = new ToolStripMenuItem(L.T("删除选中长条", "Delete Selected Mappings"));
@@ -447,7 +418,6 @@ namespace StutterPro
             }
             AddTimeEditItem();
             AddRuleMenu();
-            AddRecoverSourceMenu();
             AddDetachMenu();
             AddLayerManageMenu();
             AddTrackScaleMenuToSourceMenu();
@@ -493,21 +463,6 @@ namespace StutterPro
             _sourceMenu.Items.Add(item);
         }
 
-        static string SourceTooltip(SourcePatternOption option)
-        {
-            string main = string.IsNullOrEmpty(option.MainTableName) ? L.T("（无主表）", "(no main table)") : option.MainTableName;
-            string text = L.T("主表：", "Main table: ") + main;
-            if (option.State == SourcePatternState.Ok || option.State == SourcePatternState.Empty)
-                text += L.T("；基准速度：", " · Base speed: ") + option.BaseSpeed.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
-            if (!string.IsNullOrEmpty(option.Diagnostic)) text += L.T("；", " · ") + option.Diagnostic;
-            return text;
-        }
-
-        static string ShortId(string id)
-        {
-            if (string.IsNullOrEmpty(id)) return "?";
-            return id.Length <= 8 ? id : id.Substring(0, 8);
-        }
     }
 
     /// <summary>T265：生产 MainForm 的 BP 同画布 pattern painter（无缓存/无 bar/无曲线）。</summary>
@@ -1216,7 +1171,7 @@ namespace StutterPro
                 {
                     _trackScaleMenuRequestTrackId = "";
                     string contextLayerId = "";
-                    // T297：右键命中真实 bar 时先选中，再按选中态构建来源/编辑菜单。
+                    // 右键命中长条时先选中，再按选中态构建编辑菜单。
                     Point rightContent = new Point(e.Location.X + _offset, e.Location.Y);
                     PreviewBarHit rightHit = geo.HitBar(rightContent, MappingHandleId, VisibleBodyContent(geo));
                     if (rightHit != null)
@@ -1506,14 +1461,14 @@ namespace StutterPro
             if (_status != null) { _status.ForeColor = Ui.Subtle; _status.Text = L.T("已新建 SV 图层", "SV layer added"); }
         }
 
-        /// <summary>04B-B：painter 读取当前菜单选源（UI-only）与删除选中条。</summary>
+        /// <summary>供 painter 读取当前源图案（UI-only）与删除选中条。</summary>
         internal string PatternSelectedSourceId { get { return _svTrackHost == null ? "" : _svTrackHost.SelectedSourceId; } }
         internal void DeleteSelectedPatternBar()
         {
             if (_patternPainter != null) _patternPainter.DeleteSelectedBarViaSession();
         }
 
-        static SvBarData FindSvBarById(BeatmapDoc target, string barId)
+        internal static SvBarData FindSvBarById(BeatmapDoc target, string barId)
         {
             if (target == null || target.SvLayers == null || string.IsNullOrEmpty(barId)) return null;
             for (int i = 0; i < target.SvLayers.Count; i++)

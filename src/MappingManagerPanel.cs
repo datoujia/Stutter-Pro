@@ -9,7 +9,7 @@ namespace StutterPro
     enum MappingRowKind { OrdinarySection, CompositeSection, SpecialGroup, PatternGroup, Subgroup, CompositeGroup, Mapping, Batch, Composite }
     enum MappingEyeState { Unavailable, Open, Closed, Mixed }
     enum MappingDropKind { None, Pattern, Detached, DetachedSubgroup, Missing, Composite }
-    enum MappingRowAction { Rename, Alias, Delete, Degenerate, ToggleEye, SelectAll, Edit, OpenPattern, NewSubgroup, Reverse }
+    enum MappingRowAction { Rename, Alias, Delete, Degenerate, ToggleEye, SelectAll, Edit, DuplicatePattern, NewSubgroup, Reverse }
     enum MappingToolMode { SelectEdit, Ordinary, Batch, Composite, Note, Reverse, Filter, LayoutAdjustment }
 
     sealed class MappingManagerRow
@@ -44,21 +44,23 @@ namespace StutterPro
 
         public event Action<string> RowActivated;
         public event Action<string> RowLocated;
+        public event Action<string> PatternOpened;
+        public event Action<string, string, bool> PatternReorderRequested;
         public event Action<string, MappingRowAction> RowActionRequested;
         public event Action<string, bool> ExpansionChanged;
         public event Action<string, string> DropRequested;
         public event Action<IList<string>, string> BatchDropRequested;
         public event Action<IEnumerable<string>> SelectionRequested;
         public event Action DeleteSelectionRequested;
-        public event Action CollapseRequested;
 
         static readonly Color SectionBack = Ui.PanelBg;
         static readonly Color SourceBack = Ui.HoverBg;
         static readonly Color SelectionBack = Ui.SelectedBg;
         static readonly Color HoverBack = Ui.HoverBg;
         static readonly MappingRowAction[] NoActions = new MappingRowAction[0];
-        static readonly MappingRowAction[] PatternActions = { MappingRowAction.OpenPattern, MappingRowAction.Rename,
+        static readonly MappingRowAction[] PatternActions = { MappingRowAction.DuplicatePattern, MappingRowAction.Rename,
             MappingRowAction.SelectAll, MappingRowAction.NewSubgroup, MappingRowAction.ToggleEye };
+        static readonly MappingRowAction[] PatternEditorActions = { MappingRowAction.Rename, MappingRowAction.DuplicatePattern, MappingRowAction.Delete };
         static readonly MappingRowAction[] SpecialGroupActions = { MappingRowAction.SelectAll, MappingRowAction.NewSubgroup, MappingRowAction.ToggleEye };
         static readonly MappingRowAction[] GroupActions = { MappingRowAction.Rename, MappingRowAction.Degenerate, MappingRowAction.SelectAll, MappingRowAction.Delete, MappingRowAction.ToggleEye };
         static readonly MappingRowAction[] CompositeGroupActions = { MappingRowAction.Degenerate, MappingRowAction.Delete, MappingRowAction.ToggleEye };
@@ -86,9 +88,9 @@ namespace StutterPro
         readonly TreeRegion _ordinary = new TreeRegion(), _composite = new TreeRegion();
         readonly ToolTip _tips = new ToolTip();
         readonly Timer _expandOnHover = new Timer { Interval = 500 };
+        readonly Timer _patternScroll = new Timer { Interval = 90 };
         readonly ContextMenuStrip _selectionMenu = Ui.CreateContextMenu();
         readonly MappingSourcePlot _sourcePlot = new MappingSourcePlot();
-        readonly Button _collapse;
         sealed class TreeRegion
         {
             public readonly VScrollBar Scroll = new VScrollBar { TabStop = false, Visible = false };
@@ -98,12 +100,17 @@ namespace StutterPro
             public void ScrollTo(int value) { Scroll.Value = Math.Max(0, Math.Min(value, Count - Math.Min(Page, Count))); }
         }
         internal Rectangle PlotBounds { get; private set; }
-        bool _columns;
-        internal bool UseColumns
+        internal bool IsPatternEditor
         {
-            get { return _columns; }
-            set { if (_columns != value) { _columns = value; LayoutRegions(); } }
+            get { return _isPatternEditor; }
+            set
+            {
+                _isPatternEditor = value;
+                AccessibleName = value ? L.T("图案管理器", "Pattern Manager") : L.T("映射管理器", "Mapping Manager");
+                LayoutRegions();
+            }
         }
+        bool _isPatternEditor;
         bool _showSourcePlot;
         string _beatmap = "";
         string _source;
@@ -121,6 +128,8 @@ namespace StutterPro
         List<string> _dragKeys;
         Entry _expandTarget;
         Entry _dropTarget;
+        bool _patternDropAfter;
+        Point _patternDragPoint;
         int _wheelDelta;
 
         public MappingManagerPanel()
@@ -131,29 +140,19 @@ namespace StutterPro
             Font = Ui.UiFont;
             AccessibleName = L.T("映射管理器", "Mapping Manager");
             AccessibleRole = AccessibleRole.Outline;
-            AccessibleDescription = L.T("方向键浏览，Enter 选择，Ctrl+Enter 定位，Ctrl+左右键切换行操作。", "Use the arrow keys to browse, Enter to select, Ctrl+Enter to locate, and Ctrl+Left or Ctrl+Right to switch row actions.");
+            AccessibleDescription = L.T("方向键浏览，Enter 选择，Ctrl+Enter 打开图案或定位长条，Ctrl+左右键切换行操作。", "Use the arrow keys to browse, Enter to select, Ctrl+Enter to open a pattern or locate a mapping, and Ctrl+Left or Ctrl+Right to switch row actions.");
             TabStop = true;
 
             foreach (var region in new[] { _ordinary, _composite })
                 region.Scroll.ValueChanged += delegate { InlineNameEditor.Cancel(this); SetHover(null, Body); Invalidate(); };
-            _collapse = HeaderButton("‹", L.T("收起映射管理器", "Collapse Mapping Manager"));
-            _collapse.Click += delegate { if (CollapseRequested != null) CollapseRequested(); };
             _expandOnHover.Tick += ExpandDropTarget;
+            _patternScroll.Tick += ScrollPatternDrag;
             _selectionMenu.Items.Add(L.T("删除所选映射", "Delete Selected Mappings"), null, delegate
             {
                 if (_selected.Count > 1 && DeleteSelectionRequested != null) DeleteSelectionRequested();
             });
             Ui.StyleMenu(_selectionMenu);
-            Controls.AddRange(new Control[] { _collapse, _ordinary.Scroll, _composite.Scroll });
-        }
-
-        Button HeaderButton(string text, string label)
-        {
-            var button = new Button { Text = text, AccessibleName = label, Font = Ui.UiFont, FlatStyle = FlatStyle.Flat,
-                BackColor = SectionBack, ForeColor = Ui.Text, Margin = Padding.Empty, Padding = Padding.Empty, UseVisualStyleBackColor = false };
-            button.FlatAppearance.BorderColor = Ui.Border;
-            _tips.SetToolTip(button, label);
-            return button;
+            Controls.AddRange(new Control[] { _ordinary.Scroll, _composite.Scroll });
         }
 
         public void SetRows(IEnumerable<MappingManagerRow> roots, string currentBeatmap)
@@ -253,8 +252,7 @@ namespace StutterPro
             if (entry.Index < 0) return Rectangle.Empty;
             Rectangle row = RowBounds(entry.Index);
             if (!RegionOf(entry.Index).Bounds.Contains(row)) return Rectangle.Empty;
-            int left = ChevronBounds(entry, row).Right + Ui.S(2);
-            if (!IsSection(entry.Row.Kind) && entry.Row.Kind != MappingRowKind.SpecialGroup) left += Ui.S(18);
+            int left = TextLeft(entry, row);
             return new Rectangle(left, row.Top, Math.Max(0, row.Right - Ui.S(2) - left), row.Height);
         }
 
@@ -361,7 +359,7 @@ namespace StutterPro
             Entry focused;
             if (_focusKey != null && (!_entries.TryGetValue(_focusKey, out focused) ||
                 focused.Index < 0 ||
-                _focusAction >= ActionsFor(focused.Row).Length))
+                _focusAction >= RowActions(focused.Row).Length))
             {
                 _focusKey = null;
                 _focusAction = Body;
@@ -385,31 +383,18 @@ namespace StutterPro
 
         void LayoutRegions()
         {
-            int gap = Ui.S(4), x = Ui.S(5), y = Ui.S(_columns ? 29 : 55);
+            int gap = Ui.S(4), x = Ui.S(5), y = Ui.S(IsPatternEditor ? 29 : 55);
             int w = Math.Max(0, Width - 2*x), h = Math.Max(0, Height - y - x);
             PlotBounds = Rectangle.Empty;
-            if (_columns)
-            {
-                int plot = _showSourcePlot ? Math.Max(0, (w - 2*gap) * 27 / 100) : 0;
-                int trees = Math.Max(0, w - gap - (plot == 0 ? 0 : plot + gap));
-                int ordinary = trees * 53 / 100;
-                _ordinary.Bounds = new Rectangle(x, y, ordinary, h);
-                x += ordinary + gap;
-                if (plot > 0) { PlotBounds = new Rectangle(x, y, plot, h); x += plot + gap; }
-                _composite.Bounds = new Rectangle(x, y, trees - ordinary, h);
-            }
-            else
-            {
-                int plot = _showSourcePlot ? Math.Min(Ui.S(148), Math.Max(0, Math.Min(h/3, h-3*RowHeight-2*gap))) : 0;
-                int trees = Math.Max(0, h - (plot > 0 ? plot + gap : 0) - (_composite.Count > 0 ? gap : 0));
-                int composite = _composite.Count == 0 ? 0 : Math.Min(Math.Max(2, _composite.Count) * RowHeight, Math.Max(RowHeight, trees * 2 / 5));
-                composite = Math.Min(trees, composite);
-                int ordinary = trees - composite;
-                _ordinary.Bounds = new Rectangle(x, y, w, ordinary);
-                y += ordinary + gap;
-                if (plot > 0) { PlotBounds = new Rectangle(x, y, w, plot); y += plot + gap; }
-                _composite.Bounds = new Rectangle(x, y, w, composite);
-            }
+            int plot = _showSourcePlot ? Math.Min(Ui.S(148), Math.Max(0, Math.Min(h/3, h-3*RowHeight-2*gap))) : 0;
+            int trees = Math.Max(0, h - (plot > 0 ? plot + gap : 0) - (_composite.Count > 0 ? gap : 0));
+            int composite = _composite.Count == 0 ? 0 : Math.Min(Math.Max(2, _composite.Count) * RowHeight, Math.Max(RowHeight, trees * 2 / 5));
+            composite = Math.Min(trees, composite);
+            int ordinary = trees - composite;
+            _ordinary.Bounds = new Rectangle(x, y, w, ordinary);
+            y += ordinary + gap;
+            if (plot > 0) { PlotBounds = new Rectangle(x, y, w, plot); y += plot + gap; }
+            _composite.Bounds = new Rectangle(x, y, w, composite);
             foreach (var region in new[] { _ordinary, _composite })
             {
                 var r = region.Bounds;
@@ -434,8 +419,7 @@ namespace StutterPro
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (_collapse == null) return;
-            _collapse.SetBounds(Width - Ui.S(27), Ui.S(4), Ui.S(21), Ui.S(21));
+            if (_ordinary == null) return;
             LayoutRegions();
         }
 
@@ -452,6 +436,24 @@ namespace StutterPro
         Rectangle ChevronBounds(Entry entry, Rectangle row)
         {
             return new Rectangle(row.Left + Indent(entry), row.Top, Ui.S(12), row.Height);
+        }
+
+        static bool HasRowIcon(MappingRowKind kind)
+        {
+            return !IsSection(kind) && kind != MappingRowKind.SpecialGroup;
+        }
+
+        int TextLeft(Entry entry, Rectangle row)
+        {
+            int left = ChevronBounds(entry, row).Right + Ui.S(2);
+            return HasRowIcon(entry.Row.Kind) ? left + Ui.S(18) : left;
+        }
+
+        MappingRowAction[] RowActions(MappingManagerRow row)
+        {
+            if (!IsPatternEditor) return ActionsFor(row);
+            if (row.Kind == MappingRowKind.OrdinarySection) return CompositeSectionActions;
+            return row.Kind == MappingRowKind.PatternGroup ? PatternEditorActions : NoActions;
         }
 
         static MappingRowAction[] ActionsFor(MappingManagerRow row)
@@ -487,12 +489,13 @@ namespace StutterPro
             Rectangle row = RowBounds(index);
             if (!row.Contains(point)) return null;
             Entry entry = _visible[index];
-            MappingRowAction[] actions = ActionsFor(entry.Row);
+            MappingRowAction[] actions = RowActions(entry.Row);
             for (int i = 0; i < actions.Length; i++)
                 if (ActionBounds(row, i, actions.Length).Contains(point)) { slot = i; return entry; }
             // Include the indentation before the glyph. Row actions above keep
             // priority, even where a very narrow row leaves little title space.
-            if (IsBranch(entry.Row.Kind) && point.X < ChevronBounds(entry, row).Right) slot = Chevron;
+            int expandRight = TextLeft(entry, row);
+            if (IsBranch(entry.Row.Kind) && point.X < expandRight) slot = Chevron;
             return entry;
         }
 
@@ -512,11 +515,11 @@ namespace StutterPro
             Invalidate();
         }
 
-        static string HoverText(MappingManagerRow row, int slot)
+        string HoverText(MappingManagerRow row, int slot)
         {
             if (slot == Chevron) return L.T("展开或收起", "Expand or collapse");
             if (slot == Body) return string.IsNullOrEmpty(row.Detail) ? row.Text : row.Text + "\n" + row.Detail;
-            switch (ActionsFor(row)[slot])
+            switch (RowActions(row)[slot])
             {
                 case MappingRowAction.Rename: return L.T("重命名", "Rename");
                 case MappingRowAction.Alias: return L.T("备注名", "Display name");
@@ -527,8 +530,10 @@ namespace StutterPro
                     return row.SelectedCount == row.MappingCount ? L.T("取消选择组内映射", "Deselect group mappings") : L.T("全选组内映射", "Select all group mappings");
                 case MappingRowAction.Edit: return L.T("编辑", "Edit");
                 case MappingRowAction.Reverse: return L.T("逆向并关联新图案", "Generate and Link a New Pattern");
-                case MappingRowAction.OpenPattern: return L.T("打开图案编辑页", "Open Pattern Editor");
-                case MappingRowAction.NewSubgroup: return row.Kind == MappingRowKind.CompositeSection ? L.T("新建复合映射组", "New Composite Mapping Group") : L.T("新建子组", "New Subgroup");
+                case MappingRowAction.DuplicatePattern: return L.T("创建副本", "Duplicate");
+                case MappingRowAction.NewSubgroup:
+                    if (IsPatternEditor) return L.T("新建图案", "New Pattern");
+                    return row.Kind == MappingRowKind.CompositeSection ? L.T("新建复合映射组", "New Composite Mapping Group") : L.T("新建子组", "New Subgroup");
                 default:
                     switch (row.Eye)
                     {
@@ -540,17 +545,22 @@ namespace StutterPro
             }
         }
 
-        void Activate(Entry entry, int slot, bool locate, bool toggleTitle = false)
+        void Activate(Entry entry, int slot, bool locate)
         {
-            if (slot == Chevron || (slot == Body && IsSection(entry.Row.Kind)))
+            if (slot == Chevron)
             {
                 Toggle(entry);
                 return;
             }
             if (slot >= 0)
             {
-                MappingRowAction action = ActionsFor(entry.Row)[slot];
+                MappingRowAction action = RowActions(entry.Row)[slot];
                 if (ActionEnabled(entry.Row, action) && RowActionRequested != null) RowActionRequested(entry.Row.Key, action);
+                return;
+            }
+            if (locate && entry.Row.Kind == MappingRowKind.PatternGroup)
+            {
+                if (PatternOpened != null) PatternOpened(entry.Row.Key);
                 return;
             }
             if (locate && IsBar(entry.Row.Kind))
@@ -558,9 +568,6 @@ namespace StutterPro
                 if (RowLocated != null) RowLocated(entry.Row.Key);
                 return;
             }
-            // A branch title selects the source as before and also expands it.
-            // Keep this as Body so subgroup dragging and row actions are intact.
-            if (toggleTitle && IsBranch(entry.Row.Kind)) Toggle(entry);
             if (RowActivated != null) RowActivated(entry.Row.Key);
         }
 
@@ -633,7 +640,8 @@ namespace StutterPro
             if (_selectingRange) { SelectRange(entry); return; }
             Entry source;
             if (_pressedKey != null && _pressedSlot == Body && _entries.TryGetValue(_pressedKey, out source) &&
-                (IsBar(source.Row.Kind) || source.Row.Kind == MappingRowKind.Subgroup))
+                (source.Row.Kind == MappingRowKind.PatternGroup ||
+                    (!IsPatternEditor && (IsBar(source.Row.Kind) || source.Row.Kind == MappingRowKind.Subgroup))))
             {
                 Size threshold = SystemInformation.DragSize;
                 if (!_dragging && (Math.Abs(e.X - _pressedAt.X) >= threshold.Width / 2 || Math.Abs(e.Y - _pressedAt.Y) >= threshold.Height / 2))
@@ -645,7 +653,7 @@ namespace StutterPro
                 if (_dragging)
                 {
                     SetHover(null, Body);
-                    UpdateDropTarget(entry, slot);
+                    UpdateDragTarget(entry, slot, e.Location);
                     return;
                 }
             }
@@ -702,6 +710,54 @@ namespace StutterPro
             Invalidate();
         }
 
+        Entry PatternDropTarget(Entry entry, Point point, out bool after)
+        {
+            Entry original = entry;
+            while (entry != null && entry.Row.Kind != MappingRowKind.PatternGroup)
+                entry = entry.Parent;
+            after = entry != null && (entry != original || point.Y >= RowBounds(entry.Index).Top + RowHeight / 2);
+            return entry != null && entry.Row.Key != _pressedKey ? entry : null;
+        }
+
+        void UpdateDragTarget(Entry entry, int slot, Point point)
+        {
+            Entry source;
+            if (_entries.TryGetValue(_pressedKey, out source) && source.Row.Kind == MappingRowKind.PatternGroup)
+            {
+                _patternDragPoint = point;
+                _patternScroll.Enabled = PatternScrollDirection(point) != 0;
+                _dropTarget = PatternDropTarget(entry, point, out _patternDropAfter);
+                Cursor = _dropTarget == null ? Cursors.No : Cursors.SizeNS;
+                Invalidate();
+            }
+            else UpdateDropTarget(entry, slot);
+        }
+
+        int PatternScrollDirection(Point point)
+        {
+            Rectangle bounds = _ordinary.Bounds;
+            if (!bounds.Contains(point) || _ordinary.Count <= _ordinary.Page) return 0;
+            int edge = Math.Min(RowHeight, bounds.Height / 3);
+            if (point.Y < bounds.Top + edge && _ordinary.Scroll.Value > 0) return -1;
+            if (point.Y >= bounds.Bottom - edge && _ordinary.Scroll.Value < _ordinary.Count - _ordinary.Page) return 1;
+            return 0;
+        }
+
+        void ScrollPatternDrag(object sender, EventArgs e)
+        {
+            int direction = PatternScrollDirection(_patternDragPoint);
+            if (!Capture || !_dragging || direction == 0)
+            {
+                _patternScroll.Stop();
+                return;
+            }
+
+            _ordinary.ScrollTo(_ordinary.Scroll.Value + direction);
+            int slot;
+            Entry entry = Hit(_patternDragPoint, out slot);
+            UpdateDragTarget(entry, slot, _patternDragPoint);
+        }
+
         void ExpandDropTarget(object sender, EventArgs e)
         {
             _expandOnHover.Stop();
@@ -725,13 +781,19 @@ namespace StutterPro
                 Entry entry = Hit(e.Location, out slot);
                 string sourceKey = _pressedKey;
                 int pressedSlot = _pressedSlot;
-                var drop = _dragging && CanDrop(entry) ? _dragKeys : null;
+                Entry source;
+                bool patternDrag = _dragging && _entries.TryGetValue(sourceKey, out source) && source.Row.Kind == MappingRowKind.PatternGroup;
+                bool after = false;
+                Entry patternDrop = patternDrag ? PatternDropTarget(entry, e.Location, out after) : null;
+                var drop = _dragging && !patternDrag && CanDrop(entry) ? _dragKeys : null;
                 bool gesture = _dragging || _selectingRange;
                 bool doubleClick = _pressedDouble;
                 if (_selectingRange) SelectRange(entry);
                 ClearPress();
                 Capture = false;
-                if (drop != null)
+                if (patternDrop != null && PatternReorderRequested != null)
+                    PatternReorderRequested(sourceKey, patternDrop.Row.Key, after);
+                else if (drop != null)
                 {
                     if (drop.Count == 1 && DropRequested != null) DropRequested(sourceKey, entry.Row.Key);
                     if (drop.Count > 1 && BatchDropRequested != null) BatchDropRequested(drop, entry.Row.Key);
@@ -740,7 +802,8 @@ namespace StutterPro
                 {
                     // A double-click on a row button is one action. A leaf body
                     // uses the second click to locate the already selected bar.
-                    if (!doubleClick || (slot == Body && IsBar(entry.Row.Kind))) Activate(entry, slot, doubleClick, true);
+                    if (!doubleClick || (slot == Body && (IsBar(entry.Row.Kind) || entry.Row.Kind == MappingRowKind.PatternGroup)))
+                        Activate(entry, slot, doubleClick);
                 }
             }
             base.OnMouseUp(e);
@@ -755,6 +818,7 @@ namespace StutterPro
             _dropTarget = null;
             _expandTarget = null;
             _expandOnHover.Stop();
+            _patternScroll.Stop();
             Cursor = Cursors.Default;
             Invalidate();
         }
@@ -769,6 +833,7 @@ namespace StutterPro
         {
             SetHover(null, Body);
             _expandOnHover.Stop();
+            _patternScroll.Stop();
             _expandTarget = null;
             base.OnMouseLeave(e);
         }
@@ -785,7 +850,7 @@ namespace StutterPro
                 if (region.Bounds.Contains(e.Location)) region.ScrollTo(region.Scroll.Value - steps * (lines < 0 ? region.Page : lines));
                 int slot;
                 Entry entry = Hit(e.Location, out slot);
-                if (_dragging) UpdateDropTarget(entry, slot);
+                if (_dragging) UpdateDragTarget(entry, slot, e.Location);
                 if (_selectingRange) SelectRange(entry);
             }
             base.OnMouseWheel(e);
@@ -824,7 +889,7 @@ namespace StutterPro
                 case Keys.Control | Keys.Right:
                 case Keys.Control | Keys.Left:
                     _focusKey = entry.Row.Key;
-                    _focusAction = Math.Max(Body, Math.Min(ActionsFor(entry.Row).Length - 1,
+                    _focusAction = Math.Max(Body, Math.Min(RowActions(entry.Row).Length - 1,
                         _focusAction + (keyData == (Keys.Control | Keys.Right) ? 1 : -1)));
                     Invalidate();
                     return true;
@@ -832,7 +897,7 @@ namespace StutterPro
                     Activate(entry, _focusAction, false);
                     return true;
                 case Keys.Control | Keys.Enter:
-                    if (IsBar(entry.Row.Kind)) Activate(entry, Body, true);
+                    if (IsBar(entry.Row.Kind) || entry.Row.Kind == MappingRowKind.PatternGroup) Activate(entry, Body, true);
                     return true;
                 default: return base.ProcessCmdKey(ref msg, keyData);
             }
@@ -849,11 +914,11 @@ namespace StutterPro
             base.OnPaint(e);
             Graphics g = e.Graphics;
             string title = AccessibleName;
-            DrawText(g, title, Ui.BoldFont, new Rectangle(Ui.S(8), Ui.S(3), Math.Max(0, Width - Ui.S(42)), Ui.S(24)), Ui.Text);
-            int labelX = Ui.S(_columns ? 96 : 8);
-            if (_columns && L.IsEnglish) labelX = TextRenderer.MeasureText(title, Ui.BoldFont).Width + Ui.S(16);
-            DrawText(g, string.IsNullOrEmpty(_beatmap) ? L.T("未打开谱面", "No beatmap open") : L.T("当前谱面 · ", "Beatmap · ") + _beatmap, Ui.SmallFont,
-                new Rectangle(labelX, Ui.S(_columns ? 4 : 29), Math.Max(0, Width - labelX - Ui.S(30)), Ui.S(22)), Ui.Subtle);
+            DrawText(g, title, Ui.BoldFont, new Rectangle(Ui.S(8), Ui.S(3), Math.Max(0, Width - Ui.S(16)), Ui.S(24)), Ui.Text);
+            int labelX = Ui.S(8);
+            if (!IsPatternEditor)
+                DrawText(g, string.IsNullOrEmpty(_beatmap) ? L.T("未打开谱面", "No beatmap open") : L.T("当前谱面 · ", "Beatmap · ") + _beatmap, Ui.SmallFont,
+                    new Rectangle(labelX, Ui.S(29), Math.Max(0, Width - labelX - Ui.S(8)), Ui.S(22)), Ui.Subtle);
             if (!PlotBounds.IsEmpty && PlotBounds.IntersectsWith(e.ClipRectangle)) _sourcePlot.Draw(g, PlotBounds);
             foreach (var region in new[] { _ordinary, _composite })
             {
@@ -883,7 +948,7 @@ namespace StutterPro
             if (IsBranch(row.Kind))
                 MappingGlyph.Draw(g, IsExpanded(row) ? MappingGlyph.Kind.Down : MappingGlyph.Kind.Right, chevron, Ui.Accent, 11);
             int textLeft = chevron.Right + Ui.S(2);
-            if (!section && row.Kind != MappingRowKind.SpecialGroup)
+            if (HasRowIcon(row.Kind))
             {
                 MappingGlyph.Kind icon = MappingGlyph.Kind.File;
                 Color color = Ui.Accent;
@@ -896,10 +961,10 @@ namespace StutterPro
                     case MappingRowKind.Composite: icon = MappingGlyph.Kind.Composite; color = Color.DarkViolet; break;
                 }
                 MappingGlyph.Draw(g, icon, new Rectangle(textLeft, bounds.Top, Ui.S(16), bounds.Height), row.Invalid ? Ui.Warn : color, 14);
-                textLeft += Ui.S(18);
             }
-            MappingRowAction[] actions = ActionsFor(row);
+            MappingRowAction[] actions = RowActions(row);
             int textRight = actions.Length == 0 ? bounds.Right - Ui.S(3) : ActionBounds(bounds, 0, actions.Length).Left - Ui.S(2);
+            textLeft = TextLeft(entry, bounds);
             DrawText(g, row.Text, section ? Ui.BoldFont : Ui.UiFont,
                 new Rectangle(textLeft, bounds.Top, Math.Max(0, textRight - textLeft), bounds.Height),
                 row.Invalid ? Ui.Warn : source ? Ui.Accent : Ui.Text);
@@ -910,11 +975,19 @@ namespace StutterPro
                 Rectangle button = ActionBounds(bounds, i, actions.Length);
                 if (entry == _hot && i == _hotSlot && ActionEnabled(row, actions[i]))
                     using (var brush = new SolidBrush(SelectionBack)) g.FillRectangle(brush, button);
-                MappingGlyph.Draw(g, MappingGlyph.ActionIcon(actions[i], row.Eye, row.SelectedCount, row.MappingCount), button,
+                var icon = IsPatternEditor && row.Kind == MappingRowKind.OrdinarySection ? MappingGlyph.Kind.Add
+                    : MappingGlyph.ActionIcon(actions[i], row.Eye, row.SelectedCount, row.MappingCount);
+                MappingGlyph.Draw(g, icon, button,
                     ActionEnabled(row, actions[i]) ? Ui.Text : Ui.Subtle, 14);
                 if (focused && i == _focusAction) ControlPaint.DrawFocusRectangle(g, button);
             }
             if (focused && _focusAction == Body && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, bounds);
+            if (drop && row.Kind == MappingRowKind.PatternGroup)
+                using (var pen = new Pen(Ui.Accent, Ui.S(2)))
+                {
+                    int y = _patternDropAfter ? bounds.Bottom - 1 : bounds.Top + 1;
+                    g.DrawLine(pen, bounds.Left + Indent(entry), y, bounds.Right - 1, y);
+                }
         }
 
         static void DrawText(Graphics g, string text, Font font, Rectangle bounds, Color color)
@@ -930,6 +1003,7 @@ namespace StutterPro
             {
                 _tips.Dispose();
                 _expandOnHover.Dispose();
+                _patternScroll.Dispose();
                 _selectionMenu.Dispose();
                 _sourcePlot.Dispose();
             }
@@ -939,7 +1013,7 @@ namespace StutterPro
 
     static class MappingGlyph
     {
-        public enum Kind { Down, Right, Folder, File, Ordinary, Pointer, Batch, Composite, Pencil, Tag, Trash, Ungroup, Eye, EyeClosed, EyeMixed, Check, Checked, CheckMixed, Edit, OpenPattern, NewFolder, Note, Reverse, Filter, LayoutAdjustment }
+        public enum Kind { Down, Right, Folder, File, Ordinary, Pointer, Batch, Composite, Pencil, Tag, Trash, Ungroup, Eye, EyeClosed, EyeMixed, Check, Checked, CheckMixed, Edit, DuplicatePattern, NewFolder, Note, Reverse, Filter, LayoutAdjustment, Add }
 
         public static Kind ActionIcon(MappingRowAction action, MappingEyeState eye, int selected, int total)
         {
@@ -951,7 +1025,7 @@ namespace StutterPro
                 case MappingRowAction.Degenerate: return Kind.Ungroup;
                 case MappingRowAction.SelectAll: return selected == 0 ? Kind.Check : selected == total ? Kind.Checked : Kind.CheckMixed;
                 case MappingRowAction.Edit: return Kind.Edit;
-                case MappingRowAction.OpenPattern: return Kind.OpenPattern;
+                case MappingRowAction.DuplicatePattern: return Kind.DuplicatePattern;
                 case MappingRowAction.Reverse: return Kind.Reverse;
                 case MappingRowAction.NewSubgroup: return Kind.NewFolder;
                 default: return eye == MappingEyeState.Closed ? Kind.EyeClosed : eye == MappingEyeState.Mixed ? Kind.EyeMixed : Kind.Eye;
@@ -1061,10 +1135,13 @@ namespace StutterPro
                         g.DrawLine(pen, 11, 6, 11, 10);
                         g.DrawLine(pen, 7, 11, 7, 15);
                         break;
-                    case Kind.OpenPattern:
-                        Line(g, pen, 8, 3, 2, 3, 2, 14, 13, 14, 13, 8);
-                        Line(g, pen, 9, 2, 14, 2, 14, 7);
-                        g.DrawLine(pen, 7, 9, 14, 2);
+                    case Kind.DuplicatePattern:
+                        g.DrawRectangle(pen, 5, 5, 9, 10);
+                        Line(g, pen, 2, 12, 2, 2, 11, 2);
+                        break;
+                    case Kind.Add:
+                        g.DrawLine(pen, 3, 8, 13, 8);
+                        g.DrawLine(pen, 8, 3, 8, 13);
                         break;
                 }
             }

@@ -2012,17 +2012,23 @@ namespace StutterPro
             FitTimeColumn();
         }
 
+        internal int PreferredTimeColumnWidth
+        {
+            get
+            {
+                int measured = TextRenderer.MeasureText("0.000000", InputStyle.BoxFont,
+                    new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+                return Math.Max(Ui.S(56), measured + Ui.S(8));
+            }
+        }
+
         void FitTimeColumn()
         {
             if (_fittingTimeColumn || !IsHandleCreated || Columns.Count <= TimeColumn) return;
             _fittingTimeColumn = true;
             try
             {
-                int measured;
-                using (Graphics g = CreateGraphics())
-                    measured = TextRenderer.MeasureText(g, "0.000000", InputStyle.BoxFont,
-                        new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
-                int wanted = Math.Max(Ui.S(56), measured + Ui.S(8));
+                int wanted = PreferredTimeColumnWidth;
                 int other = 2;
                 foreach (DataGridViewColumn column in Columns)
                     if (column.Visible && column.Index != TimeColumn) other += column.Width;

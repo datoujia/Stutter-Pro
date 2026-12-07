@@ -15,9 +15,9 @@ namespace StutterPro
         public WorkspaceDock Mode;
         public int PatternWidth = 4350, NoteHeight = 150;
         public readonly int[] Side = { 1300, 1300, 1300 };
-        public readonly int[] Manager = { 2000, 3000, 2000 };
+        public readonly int[] Manager = { 2000, 2000, 2000 };
         public readonly int[] Tray = { 2500, 2500, 2500 };
-        public readonly bool[] HideManager = new bool[3], HideControls = new bool[3];
+        public readonly bool[] HideControls = new bool[3];
         public int Index { get { return (int)Mode; } }
         public static int Clamp(int value, int low, int high)
         {
@@ -31,7 +31,7 @@ namespace StutterPro
             {
                 int n = 3 + i * 5;
                 values[n] = Side[i]; values[n+1] = Manager[i]; values[n+2] = Tray[i];
-                values[n+3] = HideManager[i] ? 1 : 0; values[n+4] = HideControls[i] ? 1 : 0;
+                values[n+4] = HideControls[i] ? 1 : 0;
             }
             return "1:" + string.Join(",", values.Select(v => v.ToString(CultureInfo.InvariantCulture)).ToArray());
         }
@@ -52,7 +52,15 @@ namespace StutterPro
                 result.Side[i] = Clamp(v[n], 400, 6000);
                 result.Manager[i] = Clamp(v[n+1], 400, 6000);
                 result.Tray[i] = Clamp(v[n+2], 700, 7000);
-                result.HideManager[i] = v[n+3] == 1; result.HideControls[i] = v[n+4] == 1;
+                result.HideControls[i] = v[n+4] == 1;
+            }
+            if (result.Mode == WorkspaceDock.Hybrid)
+            {
+                // The old hybrid preset already put controls below the preview.
+                result.Mode = WorkspaceDock.Bottom;
+                result.Manager[1] = result.Manager[2];
+                result.Tray[1] = result.Tray[2];
+                result.HideControls[1] = result.HideControls[2];
             }
             return result;
         }

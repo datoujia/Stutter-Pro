@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -50,26 +50,17 @@ namespace StutterPro
                 int undo0 = undo.Count(project, doc.Id);
                 int layers0 = doc.SvLayers.Count;
 
-                // 生产菜单：重建来源菜单并点击第一项选源（UI-only，不 Dirty/Undo）。
-                MethodInfo rebuild = typeof(SvTrackHost).GetMethod("RebuildSourceMenu", priv);
-                if (rebuild != null) rebuild.Invoke(host, null);
+                // 从管理器选源。图案选择本身不修改谱面或撤销历史。
+                mf.SetMappingTool(SvMappingTool.Ordinary, markDirty: false);
+                ClickManagerSource(mf, project.Sheets[0].Id);
                 Application.DoEvents();
-                ToolStripMenuItem sourceItem = null;
-                foreach (ToolStripItem it in host.SourceMenuForHost.Items)
-                {
-                    ToolStripMenuItem mi = it as ToolStripMenuItem;
-                    if (mi != null && mi.Enabled && mi.Tag is string && mi.Text.IndexOf("新建 SV 图层") < 0)
-                    { sourceItem = mi; break; }
-                }
-                if (sourceItem != null) sourceItem.PerformClick();
-                Application.DoEvents();
-                Check("T287 select source via production menu is UI-only",
+                Check("T287 selection in the mapping manager is UI-only",
                     !string.IsNullOrEmpty(host.SelectedSourceId) && mf.MappingTool == SvMappingTool.Ordinary
                     && doc.EditorTool == SvMappingTool.Ordinary && undo.Count(project, doc.Id) == undo0 && !project.Dirty,
                     "source=" + host.SelectedSourceId + " undo=" + undo.Count(project, doc.Id));
 
                 // 生产菜单：点击“新建 SV 图层”。
-                if (rebuild != null) rebuild.Invoke(host, null);
+                host.CreateSourceMenuForTest();
                 ToolStripMenuItem newLayerItem = null;
                 foreach (ToolStripItem it in host.SourceMenuForHost.Items)
                 {
@@ -1226,23 +1217,14 @@ namespace StutterPro
                 if (pv == null || prod == null || undo == null || host == null)
                 { Check("T295C3 host", false, ""); return null; }
 
-                MethodInfo rebuild = typeof(SvTrackHost).GetMethod("RebuildSourceMenu", priv);
-                if (rebuild != null) rebuild.Invoke(host, null);
-                Application.DoEvents();
-                ToolStripMenuItem sourceItem = null;
-                foreach (ToolStripItem it in host.SourceMenuForHost.Items)
-                {
-                    ToolStripMenuItem mi = it as ToolStripMenuItem;
-                    if (mi != null && mi.Enabled && mi.Tag is string && mi.Text.IndexOf("新建 SV 图层") < 0)
-                    { sourceItem = mi; break; }
-                }
-                if (sourceItem != null) sourceItem.PerformClick();
+                mf.SetMappingTool(SvMappingTool.Ordinary, markDirty: false);
+                ClickManagerSource(mf, project.Sheets[0].Id);
                 Application.DoEvents();
                 if (string.IsNullOrEmpty(host.SelectedSourceId))
                 { Check("T295C3 source selection", false, ""); return null; }
                 string sourceId = host.SelectedSourceId;
 
-                if (rebuild != null) rebuild.Invoke(host, null);
+                host.CreateSourceMenuForTest();
                 ToolStripMenuItem newLayerItem = null;
                 foreach (ToolStripItem it in host.SourceMenuForHost.Items)
                 {

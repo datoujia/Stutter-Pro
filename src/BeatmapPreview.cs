@@ -2273,25 +2273,21 @@ namespace StutterPro
             return region;
         }
 
-        internal void RecalcLayout()
+        internal bool FitCombinedPatternTracks { get; set; }
+        internal int PreferredPatternHostWidth { get; private set; }
+
+        sealed class CombinedLaneFit
         {
-            int pad = PreviewLayoutPixel(8);
-            int headerH = PreviewLayoutPixel(30);     // T58：顶栏容纳右上角横向控件
-            int axisH = PreviewLayoutPixel(PlaybackAxisDesignHeight);
-            int gap = PreviewLayoutPixel(6);
+            internal Size Size;
+            internal int Keys, TrackCount, WidthRevision, Lane, PreferredWidth;
+            internal bool Overview, Tempo, Notes;
+        }
+        CombinedLaneFit _combinedLaneFit;
 
-            int innerW = Math.Max(1, Width - pad * 2);
-            int availH = Math.Max(1, Height - pad - headerH - axisH - gap);
-
+        // Widths and gaps use the same settings and rounding for painting, hit testing and sizing.
+        int PlaceFixedPreviewRegions(int lane, int pad, int groupTop, int stageH)
+        {
             int keys = Math.Max(1, _keys);
-            int stageH = availH;
-            // T97：note 预览区几何——
-            // 旧默认单轨宽 = 4K 旧总宽/4 = stageH×0.155；新默认单轨宽 = 旧×80%；
-            // 4K 总宽 = 4×新默认宽并作为**所有 K 数**的固定总宽，单轨宽 = 总宽/K 自适应。
-            // GPU 在设计空间完成旧版的列宽取整，再映射到客户区，同比分辨率不累积取整差。
-            double stageForLane = stageH / (double)PreviewLayoutScale;
-            int oldLane = Math.Max(1, (int)Math.Round(stageForLane * 0.155));
-            int lane = Math.Max(1, (int)Math.Round(oldLane * 0.8));
             int colW = Math.Max(1, PreviewLayoutPixel(lane));
             int totalW = LayoutWidth("note", 4 * colW, Math.Max(160, keys * 12), 960);
             int gapLane = Math.Max(1, (int)Math.Round(lane * 0.5));
@@ -2305,10 +2301,7 @@ namespace StutterPro
             if (totalW < 1) totalW = 1;
             // T284/CR-087：绘图组贴暗色 BP 画布正常左 padding，不再整组居中；W/区域宽/判定线不因对齐改变。
             int groupLeft = pad;
-            int groupTop = pad + headerH;
             bool noteRegion = !_has || _notesHeadsVisible || _averageSpeedVisible;
-
-            _header = new Rectangle(pad, pad, innerW, headerH);
             // R-0241：进度预览区在变速预览区**左侧**；布局 = 进度(0.6) + gap + 变速(2列) + gap + note。
             _progress = PlacePreviewRegion(ref groupLeft, groupTop, _overviewVisible ? progressW : 0, stageH, LayoutWidth("gapOverview", gapLane, 4, 160));
             _tempo = PlacePreviewRegion(ref groupLeft, groupTop, _leftSvVisible ? tempoW : 0, stageH, LayoutWidth("gapFinal", gapLane, 4, 160));
@@ -2317,6 +2310,66 @@ namespace StutterPro
             _stage = PlacePreviewRegion(ref groupLeft, groupTop, noteRegion ? totalW : 0, stageH, LayoutWidth("gapNote", Math.Max(1, colW / 2), 4, 160));
             _patternLayoutLeft = groupLeft;
             _defaultLaneWidth = colW;
+            int operable = Math.Max(PreviewLayoutPixel(24), Math.Min(PreviewLayoutPixel(48), colW));
+            return groupLeft + pad + operable;
+        }
+
+        void PlaceCombinedPreviewRegions(int lane, int pad, int top, int height)
+        {
+            int tracks = Math.Min(2, Math.Max(1, LayoutTrackCount));
+            bool notes = !_has || _notesHeadsVisible || _averageSpeedVisible;
+            var previous = _combinedLaneFit;
+            if (previous != null && previous.Size == ClientSize && previous.Keys == _keys &&
+                previous.TrackCount == tracks && previous.WidthRevision == _layoutWidthRevision &&
+                previous.Overview == _overviewVisible && previous.Tempo == _leftSvVisible && previous.Notes == notes)
+            {
+                PreferredPatternHostWidth = previous.PreferredWidth;
+                PlaceFixedPreviewRegions(previous.Lane, pad, top, height);
+                return;
+            }
+            PreferredPatternHostWidth = PlaceFixedPreviewRegions(lane, pad, top, height);
+            // Keep the full height and reserve up to two default SV track widths.
+            // Custom track widths still use the ordinary SV scrolling behavior.
+            if (_patternLayoutLeft + pad + tracks * _defaultLaneWidth > Width)
+            {
+                int low = 1, high = lane;
+                while (low < high)
+                {
+                    int middle = low + (high - low + 1) / 2;
+                    PlaceFixedPreviewRegions(middle, pad, top, height);
+                    if (_patternLayoutLeft + pad + tracks * _defaultLaneWidth <= Width) low = middle;
+                    else high = middle - 1;
+                }
+                lane = low;
+                PlaceFixedPreviewRegions(lane, pad, top, height);
+            }
+            _combinedLaneFit = new CombinedLaneFit { Size = ClientSize, Keys = _keys, TrackCount = tracks,
+                WidthRevision = _layoutWidthRevision, Overview = _overviewVisible, Tempo = _leftSvVisible,
+                Notes = notes, Lane = lane, PreferredWidth = PreferredPatternHostWidth };
+        }
+
+        internal void RecalcLayout()
+        {
+            int pad = PreviewLayoutPixel(8);
+            int headerH = PreviewLayoutPixel(30);     // T58：顶栏容纳右上角横向控件
+            int axisH = PreviewLayoutPixel(PlaybackAxisDesignHeight);
+            int gap = PreviewLayoutPixel(6);
+
+            int innerW = Math.Max(1, Width - pad * 2);
+            int stageH = Math.Max(1, Height - pad - headerH - axisH - gap);
+            // T97：note 预览区几何——
+            // 旧默认单轨宽 = 4K 旧总宽/4 = stageH×0.155；新默认单轨宽 = 旧×80%；
+            // 4K 总宽 = 4×新默认宽并作为**所有 K 数**的固定总宽，单轨宽 = 总宽/K 自适应。
+            // GPU 在设计空间完成旧版的列宽取整，再映射到客户区，同比分辨率不累积取整差。
+            double stageForLane = stageH / (double)PreviewLayoutScale;
+            int oldLane = Math.Max(1, (int)Math.Round(stageForLane * 0.155));
+            int lane = Math.Max(1, (int)Math.Round(oldLane * 0.8));
+            int groupTop = pad + headerH;
+            _header = new Rectangle(pad, pad, innerW, headerH);
+            if (FitCombinedPatternTracks && _hostPatternEnabled)
+                PlaceCombinedPreviewRegions(lane, pad, groupTop, stageH);
+            else PreferredPatternHostWidth = PlaceFixedPreviewRegions(lane, pad, groupTop, stageH);
+            int colW = _defaultLaneWidth;
             BuildLayoutTrackWidths(colW);
             // T101：note 高度固定 = 当前 4K note 高度 ×1.2（4K current = clamp(colW×0.16, 7,18)），所有 K 一致。
             float current4KNoteH = colW * 0.16f;
@@ -2340,7 +2393,7 @@ namespace StutterPro
                 int trackW = Math.Max(1, _defaultLaneWidth);
                 int visibleRight = PatternVisibleRight();
                 int layoutRight = Math.Min(pad + innerW, Math.Max(pad, visibleRight));
-                int patternStart = groupLeft;
+                int patternStart = _patternLayoutLeft;
                 int available = Math.Max(0, layoutRight - patternStart);
                 int trackCount = _hostPatternTrackIds == null ? 0 : _hostPatternTrackIds.Length;
                 int content = LayoutTrackStart(trackCount);

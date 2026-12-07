@@ -118,7 +118,7 @@ namespace StutterPro
                     int count = undo.Count;
                     BeatNamesCall(form, "RenameSheet", 0);
                     var editor = InlineNameEditor.Active;
-                    Check("inline names sheet opens at its tab", editor != null && editor.Parent == Field(form, "_sheetTabs", flags), "");
+                    Check("inline names sheet opens in the pattern manager", editor != null && editor.Parent == Field(form, "_patternManager", flags), "");
                     editor.Text = "图案 中文名"; BeatNamesKey(editor, Keys.Enter);
                     Check("inline names sheet commits Chinese", sheet.Name == "图案 中文名", "");
                     BeatNamesCall(form, "PushUndo"); count = undo.Count;
@@ -187,8 +187,8 @@ namespace StutterPro
                     Check("inline names tabs save reopen", reopened.Current.Name == "图案 中文名"
                         && reopened.Current.Tables[0].Name == "源表 中文" && reopened.BeatmapTabs[0].Name == "谱面 中文", "");
                     BeatNamesCall(form, "RenameSheet", 0); editor = InlineNameEditor.Active;
-                    Check("inline names cross-view pattern menu reveals its target tab", editor != null
-                        && editor.Parent == Field(form, "_sheetTabs", flags) && editor.Visible && editor.Parent.Visible, "");
+                    Check("inline names cross-view rename reveals its pattern row", editor != null
+                        && editor.Parent == Field(form, "_patternManager", flags) && editor.Visible && editor.Parent.Visible, "");
                     if (editor != null) editor.Cancel();
                     BeatNamesCall(form, "RenameTable", 0); editor = InlineNameEditor.Active;
                     editor.Text = "旧重建输入"; BeatNamesCall(form, "RefreshTableTabs");

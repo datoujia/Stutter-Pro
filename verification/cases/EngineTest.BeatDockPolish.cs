@@ -162,10 +162,11 @@ namespace StutterPro
                     var row = new MappingManagerRow("root",kind,"展开标题") { Eye = MappingEyeState.Open };
                     row.Children.Add(new MappingManagerRow("leaf",MappingRowKind.Mapping,"100-200") { Eye = MappingEyeState.Open });
                     panel.SetRows(new[] { row },"test");
-                    int expanded = 0, activated = 0, actions = 0;
+                    int expanded = 0, activated = 0, actions = 0, opened = 0;
                     panel.ExpansionChanged += delegate { expanded++; };
                     panel.RowActivated += delegate { activated++; };
                     panel.RowActionRequested += delegate { actions++; };
+                    panel.PatternOpened += delegate { opened++; };
                     var entries = DockField<IDictionary>(panel,"_entries"); object entry = entries["root"];
                     Rectangle bounds = (Rectangle)typeof(MappingManagerPanel).GetMethod("RowBounds",DockHidden).Invoke(panel,new object[] { 0 });
                     Point blank = new Point(bounds.Left+1,bounds.Top+bounds.Height/2);
@@ -173,9 +174,20 @@ namespace StutterPro
                     Check(tag + " left indentation toggles exactly once",expanded == 1 && actions == 0,"expanded=" + expanded);
                     Point title = new Point(bounds.Left+Ui.S(60),blank.Y);
                     ClickDockRow(panel,title);
-                    Check(tag + " title toggles and preserves source activation",expanded == 2 && actions == 0 &&
-                        (kind == MappingRowKind.OrdinarySection || kind == MappingRowKind.CompositeSection || activated == 1),
+                    int expectedExpandCount = 1;
+                    Check(tag + " title activates without toggling expansion",expanded == expectedExpandCount && actions == 0 && activated == 1,
                         "expanded=" + expanded + " activated=" + activated);
+                    if (kind == MappingRowKind.PatternGroup)
+                    {
+                        panel.PressRow(title, 2, Keys.None);
+                        RaiseMouse(panel, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 2, title.X, title.Y, 0));
+                        Check(tag + " double click opens from text only", opened == 1 && expanded == 1 && activated == 1, "");
+                    }
+                    bool hasFolderIcon = kind == MappingRowKind.PatternGroup || kind == MappingRowKind.Subgroup || kind == MappingRowKind.CompositeGroup;
+                    Point icon = new Point(bounds.Left + Ui.S(hasFolderIcon ? 28 : 12), blank.Y);
+                    ClickDockRow(panel, icon);
+                    expectedExpandCount++;
+                    Check(tag + " icon changes expansion only", expanded == expectedExpandCount && activated == 1, "");
                     MappingRowAction[] available = (MappingRowAction[])typeof(MappingManagerPanel).GetMethod("ActionsFor",BindingFlags.NonPublic|BindingFlags.Static).Invoke(null,new object[] { row });
                     foreach (int index in SequenceIndices(available.Length))
                     {
@@ -183,7 +195,7 @@ namespace StutterPro
                             .Invoke(null,new object[] { bounds,index,available.Length });
                         int before = actions;
                         ClickDockRow(panel,new Point(button.Left+button.Width/2,blank.Y));
-                        Check(tag + " action owns its hit area: " + available[index], actions == before+1 && expanded == 2,"actions=" + actions);
+                        Check(tag + " action owns its hit area: " + available[index], actions == before+1 && expanded == expectedExpandCount,"actions=" + actions);
                     }
                     int savedExpanded = expanded;
                     panel.PressRow(title,1,Keys.None);

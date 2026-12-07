@@ -207,7 +207,7 @@ namespace StutterPro
             string source = compound ? "" : _owner.PatternSelectedSourceId;
             if (!compound && string.IsNullOrEmpty(source))
             {
-                _owner.SetPatternEditStatus(L.T("请先在映射管理器或右键菜单选择源图案", "Choose a source pattern in the Mapping Manager or the context menu first."), true);
+                _owner.SetPatternEditStatus(L.T("请先在映射管理器选择源图案", "Choose a source pattern in the Mapping Manager first."), true);
                 return true;
             }
             string bindError;

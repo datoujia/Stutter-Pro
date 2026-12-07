@@ -15,7 +15,7 @@ using System.Windows.Forms;
 //   · 界面 ↔ 模型：CaptureUi / ApplySheet / ApplyUi / UpdateTitle / MarkDirty
 //   · 项目页签：RefreshDocTabs / SwitchDoc / NewDoc / OpenDoc / TryRestoreDocs / CloseDocAt；
 //     Dispose 时停掉定时器，避免已释放窗体再进 Recompute（见 Dispose）
-//   · 图案页签：RefreshSheetTabs / ReorderSheet / SheetMenu、新建/重命名/复制/删除/导入/导出
+//   · 图案管理：新建、切换、重命名、复制、删除与排序
 //   · 文件：SaveDoc / SaveDocCore / SaveDirtyDocs / ConfirmExit（.svproj 读写见 SheetModel.cs）
 //   · 菜单与快捷键：BuildMenu / ProcessCmdKey / ProcessDialogKey；剪贴板类型提示 RefreshClipLabel
 //
@@ -224,7 +224,6 @@ namespace StutterPro
                 LoadBeatmapTabsFromDoc();
                 RefreshBeatmapTabs();
             }
-            RefreshSheetTabs();
             UpdateTitle();
             // Recompute 末尾统一兜底按视图恢复状态栏（T5 P2-1）；这里不再重复调 RestoreStatusForView，
             // 避免同一次刷新写两遍谱面状态栏（D 的 T12 复核意见②）。
@@ -278,22 +277,13 @@ namespace StutterPro
             // ApplyUi 在 owner 变化时已载入目标谱面并铺目标状态；不再重复 Apply 旧控件状态。
         }
 
-        void RefreshSheetTabs()
-        {
-            if (_sheetTabs == null) return;
-            Doc d = Current;
-            List<string> names = new List<string>();
-            foreach (Sheet sh in d.Sheets) names.Add(sh.Name);
-            _sheetTabs.SetSheets(names, d.Active);
-        }
-
         void ReorderSheet(int from, int to)
         {
             Doc d = Current;
             if (from < 0 || from >= d.Sheets.Count) return;
             if (to < 0) to = 0;
             if (to >= d.Sheets.Count) to = d.Sheets.Count - 1;
-            if (to == from) { RefreshSheetTabs(); return; }
+            if (to == from || !CapturePatternBeforeChange()) return;
 
             Sheet active = d.Current;
             Sheet moved = d.Sheets[from];
@@ -309,21 +299,6 @@ namespace StutterPro
             ToolStripMenuItem it = new ToolStripMenuItem(text);
             it.Click += onClick;
             return it;
-        }
-
-        ContextMenuStrip SheetMenu()
-        {
-            if (_sheetMenu != null) return _sheetMenu;
-
-            _sheetMenu = Ui.CreateContextMenu();
-            _sheetMenu.Font = Ui.SmallFont;
-            _sheetMenu.Items.Add(CtxItem(L.T("重命名…", "Rename…"), delegate { RenameSheet(_ctxSheet); }));
-            _sheetMenu.Items.Add(CtxItem(L.T("创建副本", "Duplicate"), delegate { DuplicateSheet(_ctxSheet); }));
-            _sheetMenu.Items.Add(CtxItem(L.T("删除", "Delete"), delegate { DeleteSheetAt(_ctxSheet); }));
-            _sheetMenu.Items.Add(new ToolStripSeparator());
-            _sheetMenu.Items.Add(CtxItem(L.T("导出…", "Export…"), delegate { ExportSheet(_ctxSheet); }));
-            _sheetMenu.Items.Add(CtxItem(L.T("导入…", "Import…"), delegate { ImportSheet(); }));
-            return _sheetMenu;
         }
 
         string UniqueSheetName(Doc d, string want)
@@ -345,8 +320,7 @@ namespace StutterPro
         void DuplicateSheet(int i)
         {
             Doc d = Current;
-            if (i < 0 || i >= d.Sheets.Count) return;
-            CaptureUi();
+            if (i < 0 || i >= d.Sheets.Count || !CapturePatternBeforeChange()) return;
 
             Sheet src = d.Sheets[i];
             Sheet copy = src.CloneForCopy(UniqueSheetName(d, src.Name + L.T(" 副本", " Copy")));
@@ -372,7 +346,7 @@ namespace StutterPro
                 return;
             }
 
-            CaptureUi();
+            if (!CapturePatternBeforeChange()) return;
             string gone = d.Sheets[i].Name;
             d.Sheets.RemoveAt(i);
             if (d.Active > i) d.Active--;
@@ -385,94 +359,18 @@ namespace StutterPro
             RestoreStatusForView();
         }
 
-        void ExportSheet(int i)
-        {
-            Doc d = Current;
-            if (i < 0 || i >= d.Sheets.Count) return;
-
-            using (SaveFileDialog f = new SaveFileDialog())
-            {
-                f.Filter = L.T("单图案 (*", "Pattern (*") + ProjectFile.Ext + ")|*" + ProjectFile.Ext;
-                f.FileName = d.Sheets[i].Name + ProjectFile.Ext;
-                if (f.ShowDialog(this) != DialogResult.OK) return;
-
-                CaptureUi();
-                Doc tmp = new Doc();
-                tmp.Sheets.Add(d.Sheets[i].Clone(d.Sheets[i].Name));
-                tmp.Active = 0;
-                try
-                {
-                    ProjectFile.Save(tmp, f.FileName);
-                    _status.ForeColor = Ui.Subtle;
-                    _status.Text = L.T("已导出图案：", "Pattern exported: ") + System.IO.Path.GetFileName(f.FileName);
-                    RestoreStatusForView();
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(this, L.T("导出失败：\n", "Could not export:\n") + ex.Message, L.T("导出图案", "Export Pattern"),
-                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-            }
-        }
-
-        void ImportSheet()
-        {
-            using (OpenFileDialog f = new OpenFileDialog())
-            {
-                f.Filter = L.T("变速工具项目 (*", "Stutter Pro projects (*") + ProjectFile.Ext + ")|*" + ProjectFile.Ext + L.T("|所有文件|*.*", "|All files|*.*");
-                f.Multiselect = true;
-                if (f.ShowDialog(this) != DialogResult.OK) return;
-
-                CaptureUi();
-                Doc d = Current;
-                int added = 0;
-                string err = null;
-
-                foreach (string path in f.FileNames)
-                {
-                    try
-                    {
-                        Doc src = ProjectFile.Load(path);
-                        foreach (Sheet sh in src.Sheets)
-                        {
-                            d.Sheets.Add(sh.CloneForCopy(UniqueSheetName(d, sh.Name)));
-                            added++;
-                        }
-                    }
-                    catch (Exception ex) { err = ex.Message; }
-                }
-
-                if (added == 0)
-                {
-                    _status.ForeColor = Ui.Warn;
-                    _status.Text = L.T("没有导入任何图案", "No patterns imported") + (err == null ? "" : L.T("：", ": ") + err);
-                    RestoreStatusForView();
-                    return;
-                }
-
-                d.Active = d.Sheets.Count - 1;
-                d.Dirty = true;
-                ApplyUi();
-
-                _status.ForeColor = Ui.Subtle;
-                _status.Text = L.T("已导入 ", "Imported ") + added + L.T(" 个图案", " pattern(s)");
-                RestoreStatusForView();
-            }
-        }
-
         void SwitchSheet(int i)
         {
             Doc d = Current;
-            if (i < 0 || i >= d.Sheets.Count || i == d.Active) return;
-            CaptureUi();
+            if (i < 0 || i >= d.Sheets.Count || i == d.Active || !CapturePatternBeforeChange()) return;
             d.Active = i;
             ApplyUi();
         }
 
         void NewSheet()
         {
-            CaptureUi();
             Doc d = Current;
+            if (d.Sheets.Count > 0 && !CapturePatternBeforeChange()) return;
             string name = L.T("图案 ", "Pattern ") + (d.Sheets.Count + 1);
             int n = d.Sheets.Count + 1;
             bool clash = true;
@@ -482,19 +380,10 @@ namespace StutterPro
                 foreach (Sheet sh in d.Sheets) if (sh.Name == name) { clash = true; break; }
                 if (clash) name = L.T("图案 ", "Pattern ") + (++n);
             }
-            d.Sheets.Add(d.Current.NewLikeCurrent(name));   // 新图案沿用上一张表的基本参数
+            d.Sheets.Add(d.Sheets.Count == 0 ? new Sheet(name) : d.Current.NewLikeCurrent(name));
             d.Active = d.Sheets.Count - 1;
             d.Dirty = true;
             ApplyUi();
-        }
-
-        void RenameSheet(int i)
-        {
-            Doc d = Current;
-            if (i < 0 || i >= d.Sheets.Count) return;
-            Sheet sheet = d.Sheets[i];
-            if (_view != EditorView.Pattern) SwitchView(EditorView.Pattern);
-            _sheetTabs.BeginRename(i, sheet.Name, L.T("图案名称", "Pattern name"), delegate(string name) { return RenameSheetTo(d, sheet, name); });
         }
 
         bool RenameSheetTo(Doc project, Sheet sheet, string name)
@@ -502,20 +391,26 @@ namespace StutterPro
             if (!ReferenceEquals(project, Current) || !project.Sheets.Contains(sheet)) return false;
             if (string.IsNullOrWhiteSpace(name)) { SetPatternEditStatus(L.T("图案名称不能为空", "Enter a pattern name"), true); return false; }
             if (name == sheet.Name) return true;
-            CaptureUi();
+            if (!CapturePatternBeforeChange()) return false;
             sheet.Name = name;
             project.Dirty = true;
             ApplyUi();
             return true;
         }
 
-        bool CaptureProjectBeforeSwitch()
+        bool CapturePatternBeforeChange()
         {
-            if (_docs.Count == 0) return true;
             _grid.CommitInline();
             _mapGrid.CommitInline();
             if (!_grid.EndEdit() || !_mapGrid.EndEdit()) return false;
             CaptureUi();
+            return true;
+        }
+
+        bool CaptureProjectBeforeSwitch()
+        {
+            if (_docs.Count == 0) return true;
+            if (!CapturePatternBeforeChange()) return false;
             CaptureActiveBeatmapStateToDoc();
             SyncBeatmapTabsToDoc();
             return true;

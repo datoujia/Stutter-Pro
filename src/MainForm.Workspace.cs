@@ -7,7 +7,7 @@ namespace StutterPro
 {
     partial class MainForm
     {
-        readonly string[] _dockNames = { L.T("两侧常驻", "Docked Sides"), L.T("底部并排", "Side by Side at Bottom"), L.T("混合停靠", "Mixed Docking") };
+        readonly string[] _dockNames = { L.T("谱面控件居左", "Beatmap Controls on Left"), L.T("谱面控件置底", "Beatmap Controls at Bottom") };
         Panel _dockSelector, _sidebarViewport;
         Button _layoutMenuButton, _restoreControls;
         ContextMenuStrip _workspaceMenu;
@@ -63,7 +63,7 @@ namespace StutterPro
                 int divider = (int)Math.Ceiling(_charts.ColumnStyles[1].Width);
                 // Reserve the actual divider as well as a usable right column.
                 // Clamping changes only this view, never the saved proportion.
-                int left = WorkspaceLayout.Clamp(w*LayoutPrefs.PatternWidth/10000, Ui.S(552), w-divider-Ui.S(300));
+                int left = Math.Max(PatternEditorMinimumWidth, Math.Min(w*LayoutPrefs.PatternWidth/10000, w-divider-Ui.S(300)));
                 // Leave the output title and at least one readable text line
                 // reachable even when a large NOTE height is clamped down.
                 int note = WorkspaceLayout.Clamp(Ui.S(LayoutPrefs.NoteHeight), Ui.S(68), _noteOutputPanel.ClientSize.Height-Ui.S(96));
@@ -112,18 +112,15 @@ namespace StutterPro
                     created.Items.Add(item);
                 }
                 created.Items.Add(new ToolStripSeparator());
-                var panels = new ToolStripMenuItem(L.T("显示谱面控件", "Show Beatmap Controls"));
+                var panels = new ToolStripMenuItem(L.T("显示谱面控件", "Show Beatmap Controls")) { Name = "beatmapControls" };
                 panels.Click += delegate { ToggleWorkspaceControls(); };
                 created.Items.Add(panels);
-                var tree = new ToolStripMenuItem(L.T("显示映射管理器", "Show Mapping Manager"));
-                tree.Click += delegate { SetManagerVisible(LayoutPrefs.HideManager[LayoutPrefs.Index]); };
-                created.Items.Add(tree);
                 var sourcePlot = new ToolStripMenuItem(L.T("显示源图案单周期折线图", "Show Source Pattern Single-Cycle Plot")) { Name = "mappingSourcePlot" };
                 sourcePlot.Click += delegate
                 {
+                    if (_combinedEditors) return;
                     GlobalSettings.ShowMappingSourcePlot = !GlobalSettings.ShowMappingSourcePlot;
-                    _mappingManager.ShowSourcePlot = GlobalSettings.ShowMappingSourcePlot;
-                    RefreshMappingSourcePlot();
+                    ApplyMappingSourcePlotVisibility();
                     LayoutWorkspace();
                     GlobalSettings.Save();
                 };
@@ -135,7 +132,7 @@ namespace StutterPro
                     if (_view == EditorView.Beatmap)
                     {
                         p.Side[i] = defaults.Side[i]; p.Tray[i] = defaults.Tray[i]; p.Manager[i] = defaults.Manager[i];
-                        p.HideManager[i] = p.HideControls[i] = false; _temporaryTray = false;
+                        p.HideControls[i] = false; _temporaryTray = false;
                         LayoutWorkspace();
                     }
                     else { p.NoteHeight = defaults.NoteHeight; p.PatternWidth = defaults.PatternWidth; LayoutPatternWorkspace(); }
@@ -155,13 +152,14 @@ namespace StutterPro
             }
             var menu = _workspaceMenu;
             if (menu.Visible) { menu.Close(); return; }
-            bool beatmap = _view == EditorView.Beatmap;
+            bool beatmap = _combinedEditors || _view == EditorView.Beatmap;
             for (int i = 0; i < menu.Items.Count - 1; i++) menu.Items[i].Available = beatmap;
             for (int i = 0; i < _dockNames.Length; i++)
                 ((ToolStripMenuItem)menu.Items[i]).Checked = LayoutPrefs.Index == i;
-            ((ToolStripMenuItem)menu.Items[4]).Checked = !LayoutPrefs.HideControls[LayoutPrefs.Index];
-            ((ToolStripMenuItem)menu.Items[5]).Checked = !LayoutPrefs.HideManager[LayoutPrefs.Index];
-            ((ToolStripMenuItem)menu.Items["mappingSourcePlot"]).Checked = GlobalSettings.ShowMappingSourcePlot;
+            ((ToolStripMenuItem)menu.Items["beatmapControls"]).Checked = !LayoutPrefs.HideControls[LayoutPrefs.Index];
+            var plot = (ToolStripMenuItem)menu.Items["mappingSourcePlot"];
+            plot.Checked = _mappingManager.ShowSourcePlot;
+            plot.Enabled = !_combinedEditors;
             menu.Show(_layoutMenuButton, new Point(0, _layoutMenuButton.Height));
         }
 
@@ -196,7 +194,7 @@ namespace StutterPro
             _chartSidebar.Dock = DockStyle.Fill;
             _sideGrip = new WorkspaceGrip(L.T("调整谱面控件宽度", "Resize Beatmap Controls"), true, () => _sidebarViewport.Width, delegate(int value)
             {
-                LayoutPrefs.Side[LayoutPrefs.Index] = Fraction(WorkspaceLayout.Clamp(value, SidebarMinimumWidth, Ui.S(380)), _beatmapBody.Width);
+                LayoutPrefs.Side[LayoutPrefs.Index] = Fraction(WorkspaceLayout.Clamp(value, SidebarMinimumWidth, Ui.S(380)), ChartWorkspaceWidth);
                 LayoutWorkspace();
             }, GlobalSettings.Save);
             _trayGrip = new WorkspaceGrip(L.T("调整底栏高度", "Resize Bottom Tray"), false, () => -_sidebarViewport.Height, delegate(int value)
@@ -222,21 +220,15 @@ namespace StutterPro
             _temporaryTray = false; LayoutWorkspace(); GlobalSettings.Save();
         }
 
-        void SetManagerVisible(bool show)
-        {
-            var p = LayoutPrefs;
-            p.HideManager[p.Index] = !show;
-            if (show && p.Mode == WorkspaceDock.Bottom) { p.HideControls[p.Index] = false; _temporaryTray = true; }
-            LayoutWorkspace(); GlobalSettings.Save();
-        }
-
         void AttachWorkspace(Control preview)
         {
             _workspaceCanvas = preview;
             if (_sidebarViewport == null) return;
             foreach (Control c in new Control[] { _sidebarViewport, _sideGrip, _trayGrip, _restoreControls,
-                _mappingPane, _mappingDivider, _mappingTools })
+                _mappingPane, _mappingDivider, _mappingTools, _combinedViewport })
                 if (c != null && c.Parent != _beatmapBody) _beatmapBody.Controls.Add(c);
+            preview.Enter -= CombinedBeatmapEntered;
+            preview.Enter += CombinedBeatmapEntered;
             LayoutWorkspace();
         }
 
@@ -251,37 +243,35 @@ namespace StutterPro
                 WorkspaceLayout p = LayoutPrefs; int i = p.Index;
                 int w = _beatmapBody.ClientSize.Width, h = _beatmapBody.ClientSize.Height, gap = Ui.S(6);
                 if (w < 1 || h < 1) return;
-                bool bottom = p.Mode != WorkspaceDock.Sides, bottomTree = p.Mode == WorkspaceDock.Bottom;
+                int available = PlaceCombinedPatternArea(w, h);
+                bool bottom = p.Mode != WorkspaceDock.Sides;
                 if (h >= Ui.S(430)) _temporaryTray = false;
                 bool trayHidden = bottom && (p.HideControls[i] || h < Ui.S(430) && !_temporaryTray);
                 int trayH = !bottom ? 0 : trayHidden ? Ui.S(26) : WorkspaceLayout.Clamp(h*p.Tray[i]/10000,
                     Ui.S(120), Math.Min(Ui.S(360), Math.Max(Ui.S(96), h-Ui.S(170))));
                 int stageH = Math.Max(1, h - (bottom ? trayH+gap : 0));
-                int side = bottom || p.HideControls[i] ? 0 : WorkspaceLayout.Clamp(w*p.Side[i]/10000, SidebarMinimumWidth, Ui.S(380));
-                int minPreview = Ui.S(425);
-                if (_beatmapPreview != null && _workspaceCanvas == _beatmapPreview)
-                    minPreview = Math.Max(minPreview, _beatmapPreview.MinimumPatternHostWidth + Ui.S(12));
-                int maxTree = Math.Min(Ui.S(bottomTree ? 1200 : 640), bottomTree ? w-gap-Ui.S(440) :
-                    w-side-MappingToolBar.RecommendedWidth-minPreview-2*gap);
-                if (bottom && !bottomTree && !trayHidden) maxTree = Math.Min(maxTree, w-gap-Ui.S(550));
-                bool treeVisible = !p.HideManager[i] && (!bottomTree || !trayHidden) && maxTree >= MappingManagerPanel.MinimumExpandedWidth;
-                int desiredMinimum = bottomTree ? Ui.S(_mappingManager.ShowSourcePlot ? 625 : 440) : MappingManagerPanel.MinimumExpandedWidth;
-                int treeW = treeVisible ? WorkspaceLayout.Clamp(w*p.Manager[i]/10000, Math.Min(desiredMinimum,maxTree), maxTree) : 0;
-                _mappingManager.UseColumns = bottomTree;
-                int stageRight = w - (!bottomTree && treeVisible ? treeW+gap : 0);
+                // Keep the tree docked even in a narrow detached window. Give up
+                // preferred panel widths before letting the preview disappear.
+                int sidebarFloor = bottom || p.HideControls[i] ? 0 : SidebarMinimumWidth + gap;
+                int previewFloor = Math.Max(Ui.S(425), _beatmapPreview == null ? 0 : _beatmapPreview.PreferredPatternHostWidth + Ui.S(12));
+                int preferredMax = available - sidebarFloor - MappingToolBar.RecommendedWidth - previewFloor - 2*gap;
+                int treeMax = Math.Max(1, Math.Min(available - Ui.S(150) - gap,
+                    Math.Min(Ui.S(640), Math.Max(MappingManagerPanel.MinimumExpandedWidth, preferredMax))));
+                int treeW = WorkspaceLayout.Clamp(available*p.Manager[i]/10000, MappingManagerPanel.MinimumExpandedWidth, treeMax);
+                int stageRight = Math.Max(1, available-treeW-gap);
                 int toolW = Math.Min(MappingToolBar.RecommendedWidth, Math.Max(1, stageRight/3));
+                int sideMax = Math.Min(Ui.S(380), Math.Max(0, stageRight-toolW-Ui.S(160)-2*gap));
+                int side = bottom || p.HideControls[i] ? 0 : WorkspaceLayout.Clamp(available*p.Side[i]/10000, SidebarMinimumWidth, sideMax);
                 int stageX = side > 0 ? side+gap : 0;
+                if (_beatmapPreview != null && _beatmapPreview.FitCombinedPatternTracks != _combinedEditors)
+                {
+                    _beatmapPreview.FitCombinedPatternTracks = _combinedEditors;
+                    _beatmapPreview.RecalcLayout();
+                }
                 _workspaceCanvas.SetBounds(stageX, 0, Math.Max(1, stageRight-stageX-toolW-gap), stageH);
                 _mappingTools.SetBounds(stageRight-toolW, 0, toolW, stageH);
-                _mappingTools.ManagerCollapsed = !treeVisible;
-                _mappingPane.Visible = _mappingDivider.Visible = treeVisible;
-                if (treeVisible)
-                {
-                    int treeY = bottomTree ? stageH+gap : 0, treeH = bottomTree ? trayH : h;
-                    _mappingPane.SetBounds(w-treeW, treeY, treeW, treeH);
-                    _mappingDivider.SetBounds(w-treeW-gap, treeY, gap, treeH);
-                }
-                _chartSidebar.ShareWithMappingColumns = bottomTree && treeVisible;
+                _mappingPane.SetBounds(available-treeW, 0, treeW, h);
+                _mappingDivider.SetBounds(stageRight, 0, gap, h);
                 _chartSidebar.UseHorizontalLayout(bottom);
                 _sidebarViewport.Visible = bottom ? !trayHidden : side > 0;
                 _sideGrip.Visible = side > 0;
@@ -289,9 +279,9 @@ namespace StutterPro
                 _restoreControls.Visible = trayHidden;
                 if (bottom)
                 {
-                    int trayW = treeVisible ? w-treeW-gap : w;
+                    int trayW = stageRight;
                     _sidebarViewport.SetBounds(0, stageH+gap, trayW, trayH);
-                    _trayGrip.SetBounds(0, stageH, bottomTree ? w : stageRight, gap);
+                    _trayGrip.SetBounds(0, stageH, stageRight, gap);
                     _restoreControls.SetBounds(0, stageH+gap, Math.Min(stageRight, Ui.S(170)), trayH);
                 }
                 else

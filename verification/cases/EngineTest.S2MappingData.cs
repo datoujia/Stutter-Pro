@@ -33,6 +33,72 @@ namespace StutterPro
             finally { T298Cleanup(c, fixture); }
             TestSpecialMappingGroups();
             TestMappingSourcePlot();
+            TestMappingPatternGestures();
+        }
+
+        static void TestMappingPatternGestures()
+        {
+            const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            string fixture = T310CreateFixture("ordinary");
+            T297Ctx c = fixture == null ? null : T310Context(fixture, T310ChartRed());
+            if (c == null) { Check("mapping pattern gestures fixture", false, ""); return; }
+            try
+            {
+                c.Mf.SwitchView(MainForm.EditorView.Beatmap);
+                var panel = (MappingManagerPanel)Field(c.Mf, "_mappingManager", hidden);
+                Sheet first = c.Project.Sheets[0], second = c.Project.Sheets[1], active = c.Project.Current;
+                string firstKey = "pattern:" + first.Id, secondKey = "pattern:" + second.Id;
+                Point start = MappingRowPoint(panel, firstKey), finish = MappingRowPoint(panel, secondKey);
+                panel.PressRow(start, 1, Keys.None);
+                RaiseMouse(panel, "OnMouseMove", new MouseEventArgs(MouseButtons.Left, 1, finish.X, finish.Y, 0));
+                RaiseMouse(panel, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, finish.X, finish.Y, 0));
+                Check("mapping pattern drag reorders the project sheets without switching the active editor sheet",
+                    c.Project.Sheets[0] == second && c.Project.Sheets[1] == first && c.Project.Current == active, "");
+                Check("mapping pattern drag preserves stable source links",
+                    FindBar(c.Doc, "t310-a").SourceSheetId == first.Id, "");
+
+                Point title = MappingRowPoint(panel, firstKey);
+                panel.PressRow(title, 2, Keys.None);
+                RaiseMouse(panel, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 2, title.X, title.Y, 0));
+                Check("mapping pattern text double click opens the corresponding pattern",
+                    c.Project.Current == first && (MainForm.EditorView)Field(c.Mf, "_view", hidden) == MainForm.EditorView.Pattern, "");
+
+                c.Mf.SwitchView(MainForm.EditorView.Beatmap);
+                object entry = ((IDictionary)Field(panel, "_entries", hidden))[secondKey];
+                int index = (int)Field(entry, "Index", BindingFlags.Instance | BindingFlags.Public);
+                Rectangle row = (Rectangle)typeof(MappingManagerPanel).GetMethod("RowBounds", hidden).Invoke(panel, new object[] { index });
+                Rectangle duplicateButton = (Rectangle)typeof(MappingManagerPanel).GetMethod("ActionBounds", BindingFlags.Static | BindingFlags.NonPublic)
+                    .Invoke(null, new object[] { row, 0, 5 });
+                int count = c.Project.Sheets.Count;
+                ClickDockRow(panel, new Point(duplicateButton.Left + duplicateButton.Width / 2, duplicateButton.Top + duplicateButton.Height / 2));
+                Sheet copy = c.Project.Sheets[1];
+                Check("mapping pattern duplicate action creates an adjacent copy with a new identity",
+                    c.Project.Sheets.Count == count + 1 && copy.Id != first.Id && copy.Id != second.Id
+                    && copy.Name.StartsWith(second.Name, StringComparison.Ordinal) && copy.Tables.Count == second.Tables.Count
+                    && (MainForm.EditorView)Field(c.Mf, "_view", hidden) == MainForm.EditorView.Beatmap, "");
+
+                for (int i = 0; i < 60; i++) c.Project.Sheets.Add(new Sheet("Scroll target " + i));
+                c.Mf.RefreshSvTrackHost();
+                object region = Field(panel, "_ordinary", hidden);
+                const BindingFlags fields = BindingFlags.Instance | BindingFlags.Public;
+                var scroll = (VScrollBar)Field(region, "Scroll", fields);
+                var bounds = (Rectangle)Field(region, "Bounds", fields);
+                Point drag = MappingRowPoint(panel, secondKey);
+                Point edge = new Point(drag.X, bounds.Bottom - 2);
+                int visibleBottom = scroll.Value + scroll.LargeChange - 1;
+                panel.PressRow(drag, 1, Keys.None);
+                RaiseMouse(panel, "OnMouseMove", new MouseEventArgs(MouseButtons.Left, 1, edge.X, edge.Y, 0));
+                DockPump(725);
+                bool scrolled = scroll.Value > 0;
+                RaiseMouse(panel, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, edge.X, edge.Y, 0));
+                int position = c.Project.Sheets.IndexOf(second);
+                Check("mapping pattern drag auto-scrolls into rows beyond the original viewport",
+                    scrolled && position + 3 > visibleBottom, "new sheet index=" + position + ", initial bottom row=" + visibleBottom);
+                int finalScroll = scroll.Value;
+                DockPump(200);
+                Check("mapping pattern drag stops edge scrolling when released", scroll.Value == finalScroll && !panel.Capture, "");
+            }
+            finally { T298Cleanup(c, fixture); }
         }
 
         static void TestMappingSourcePlot()
@@ -58,19 +124,16 @@ namespace StutterPro
 
                 // Use the actual "+" action. Check the input before any group exists,
                 // then cancel or commit through the production inline editor.
-                foreach (WorkspaceDock dock in new[] { WorkspaceDock.Bottom, WorkspaceDock.Hybrid, WorkspaceDock.Sides })
+                foreach (bool commit in new[] { false, true })
                 {
-                    typeof(MainForm).GetMethod("SwitchDock", hidden).Invoke(c.Mf, new object[] { dock });
-                    bool columns = dock == WorkspaceDock.Bottom;
                     var before = panel.PlotBounds;
                     var header = MappingRowPoint(panel, "composite");
-                    var ordinary = MappingRowPoint(panel, "ordinary");
-                    bool ordered = columns ? ordinary.X < before.Left && header.X > before.Right
-                        : ordinary.Y < before.Top && header.Y > before.Bottom;
-                    Check("mapping regions: distinct and ordered in " + dock, ordered && before.Width >= Ui.S(120), before.ToString());
+                    var ordinary = MappingRowPoint(panel, "ordinary", true);
+                    bool ordered = ordinary.Y < before.Top && header.Y > before.Bottom;
+                    Check("mapping regions: fixed sidebar orders ordinary, plot and composite", ordered && before.Width >= Ui.S(120), before.ToString());
                     panel.PressRow(ordinary, 1, Keys.None);
                     RaiseMouse(panel, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, ordinary.X, ordinary.Y, 0));
-                    Check("mapping regions: collapsing ordinary preserves chart in " + dock, before == panel.PlotBounds, "");
+                    Check("mapping regions: collapsing ordinary preserves chart", before == panel.PlotBounds, "");
                     panel.PressRow(ordinary, 1, Keys.None);
                     RaiseMouse(panel, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, ordinary.X, ordinary.Y, 0));
                     object entry = ((IDictionary)Field(panel, "_entries", hidden))["composite"];
@@ -81,16 +144,16 @@ namespace StutterPro
                     RaiseMouse(panel, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, plus.X, plus.Y, 0));
                     var editor = InlineNameEditor.Active;
                     var composite = MappingRowPoint(panel, "composite");
-                    Check("mapping regions: first group names inside composite before commit in " + dock,
+                    Check("mapping regions: first group names inside composite before commit",
                         editor != null && editor.Parent == panel && editor.Top >= composite.Y &&
-                        (columns ? editor.Left > before.Right : editor.Top >= before.Bottom), editor == null ? "no editor" : editor.Bounds.ToString());
+                        editor.Top >= before.Bottom, editor == null ? "no editor" : editor.Bounds.ToString());
                     if (editor != null)
                     {
-                        if (dock != WorkspaceDock.Sides) editor.Cancel();
+                        if (!commit) editor.Cancel();
                         else { editor.Text = "first composite"; editor.Accept(); }
                     }
-                    Check("mapping regions: first group accepts or cancels in " + dock,
-                        c.Doc.SvMappingGroups.Any(g => g.Name == "first composite") == (dock == WorkspaceDock.Sides), "");
+                    Check("mapping regions: first group commit=" + commit,
+                        c.Doc.SvMappingGroups.Any(g => g.Name == "first composite") == commit, "");
                 }
                 var bounds = panel.PlotBounds;
                 using (var image = new Bitmap(panel.Width, panel.Height))
@@ -230,6 +293,8 @@ namespace StutterPro
                 Check("typed root group fixture", ready, error);
                 if (!ready) return;
 
+                TestTrackContextPatternChoices(c, layerId, a, b, batch, compound);
+
                 var rows = (Dictionary<string, MappingManagerRow>)Field(c.Mf, "_mappingRows", priv);
                 var panel = (MappingManagerPanel)Field(c.Mf, "_mappingManager", priv);
                 var drop = typeof(MainForm).GetMethod("DropMappingRow", priv);
@@ -248,6 +313,13 @@ namespace StutterPro
                 Check("dragging a linked ordinary mapping into a detached subgroup freezes its current curve",
                     bar.Detached && bar.MappingGroupId == detached && bar.LayerId == layerId && bar.StartMs == 0
                     && bar.EndMs == 200 && bar.Snapshot.Segments[0].Sv == 2, "");
+                T303Refresh(c, 100);
+                bool selected;
+                ContextMenuStrip detachedMenu = T298OpenMenu(c, a, out selected);
+                Check("detached mapping context retains reverse and link without top-level patterns",
+                    selected && !HasTopLevelPatternChoices(c, detachedMenu)
+                    && T298FindItem(detachedMenu.Items, "逆向并关联新图案") != null, "");
+                detachedMenu.Close();
                 drop.Invoke(c.Mf, new object[] { "bar:" + a, "detached" });
                 Check("a detached bar can be moved back to its special root", FindBar(c.Doc, a).MappingGroupId == "", "");
 
@@ -300,6 +372,7 @@ namespace StutterPro
                 drop.Invoke(c.Mf, new object[] { "bar:" + b, "group:" + missing });
                 Check("missing-source subgroup keeps the original source identity", FindBar(c.Doc, b).SourceSheetId == second
                     && FindBar(c.Doc, b).MappingGroupId == missing && rows["group:" + missing].Children.Contains(rows["bar:" + b]), "");
+                TestMissingMappingDrop(c, panel, rows, b, source, second, missing);
                 string save = Path.Combine(Path.GetTempPath(), "special-mapping-groups.svproj");
                 ProjectFile.Save(c.Project, save);
                 BeatmapDoc opened = ProjectFile.Load(save).Beatmaps[0];
@@ -310,6 +383,95 @@ namespace StutterPro
                     && opened.SvLayers[0].Batches.Single(x => x.Id == compound).MappingGroupId == compoundGroup, "");
             }
             finally { T298Cleanup(c, fixture); }
+        }
+
+        static void TestMissingMappingDrop(T297Ctx c, MappingManagerPanel panel, Dictionary<string, MappingManagerRow> rows,
+            string barId, string source, string missingSource, string missingGroup)
+        {
+            string error, targetGroup;
+            var setup = NewMappingSession(c);
+            bool ready = setup.AddMappingGroup(source, "重联目标", out targetGroup, out error) && setup.TryCommit(out error);
+            Check("missing mapping relink target subgroup exists", ready, error);
+            if (!ready) return;
+
+            string barKey = "bar:" + barId, targetKey = "group:" + targetGroup;
+            SvBarData before = FindBar(c.Doc, barId);
+            int undoBefore = c.Undo.Count(c.Project, c.Doc.Id);
+            int prompts = 0;
+            c.Mf.ConfirmMappingChangeForTest = delegate { prompts++; return false; };
+            try
+            {
+                Action<Point> drag = delegate(Point end)
+                {
+                    c.Mf.SetSelectedMappings(new[] { barId });
+                    Point start = MappingRowPoint(panel, barKey);
+                    panel.PressRow(start, 1, Keys.None);
+                    RaiseMouse(panel, "OnMouseMove", new MouseEventArgs(MouseButtons.Left, 0, end.X, end.Y, 0));
+                    RaiseMouse(panel, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, end.X, end.Y, 0));
+                };
+                panel.RevealRow(targetKey);
+                Point destination = MappingRowPoint(panel, targetKey);
+                drag(new Point(-Ui.S(8), destination.Y));
+                Check("releasing outside the tree leaves missing source, group, and undo unchanged",
+                    prompts == 0 && FindBar(c.Doc, barId).SourceSheetId == missingSource
+                    && FindBar(c.Doc, barId).MappingGroupId == missingGroup && c.Undo.Count(c.Project, c.Doc.Id) == undoBefore, "");
+                drag(destination);
+                SvBarData relinked = FindBar(c.Doc, barId);
+                bool moved = relinked.SourceSheetId == source && relinked.MappingGroupId == targetGroup;
+                Check("missing-source drop relinks the same bar in its destination group without confirmation",
+                    prompts == 0 && !panel.Capture && !relinked.Detached && moved
+                    && relinked.MappingGroupId == targetGroup && rows[targetKey].Children.Contains(rows[barKey])
+                    && relinked.LayerId == before.LayerId && relinked.StartMs == before.StartMs && relinked.EndMs == before.EndMs
+                    && relinked.Participates == before.Participates && relinked.RuleOverride == before.RuleOverride
+                    && c.Undo.Count(c.Project, c.Doc.Id) == undoBefore + 1, "");
+                Check("one undo restores missing source and subgroup after drag", moved && c.Mf.TryUndoBeatmapEdit()
+                    && FindBar(c.Doc, barId).SourceSheetId == missingSource && FindBar(c.Doc, barId).MappingGroupId == missingGroup
+                    && rows["group:" + missingGroup].Children.Contains(rows[barKey]), "");
+            }
+            finally { c.Mf.ConfirmMappingChangeForTest = null; }
+        }
+
+        static void TestTrackContextPatternChoices(T297Ctx c, string layerId, string first, string second,
+            string batch, string compound)
+        {
+            bool selected;
+            var mappings = new[] { first, batch, compound };
+            var times = new[] { 100, 1100, 1800 };
+            for (int i = 0; i < mappings.Length; i++)
+            {
+                string mapping = mappings[i];
+                T303Refresh(c, times[i]);
+                var menu = T298OpenMenu(c, mapping, out selected);
+                string action = mapping == first ? "精确编辑开始/结束时间…" : "编辑批量映射…";
+                ToolStripMenuItem edit = T298FindItem(menu.Items, action);
+                Check("track mapping context omits top-level patterns while retaining edit for " + mapping,
+                    (selected || c.Mf.SelectedMappingIds.Contains(mapping)) && menu.Visible
+                    && !HasTopLevelPatternChoices(c, menu) && edit != null && edit.Enabled,
+                    "selection=" + string.Join(",", c.Mf.SelectedMappingIds) + " menu=" + menu.Visible
+                    + " edit=" + (edit != null && edit.Enabled));
+                menu.Close();
+            }
+
+            T303Refresh(c, 100);
+            c.Mf.SetSelectedMappings(new[] { first, second });
+            var multi = T298OpenMenu(c, first, out selected);
+            Check("track mapping context retains the multi-selection and offers deletion",
+                c.Mf.SelectedMappingIds.Count == 2 && !HasTopLevelPatternChoices(c, multi)
+                && T298FindItem(multi.Items, "删除选中长条") != null, "");
+            multi.Close();
+
+            T303Refresh(c, 700);
+            var empty = OpenEmptyTrackMenu(c, layerId, 700);
+            Check("empty track context omits source choices and retains layer actions",
+                empty.Visible && c.Mf.SelectedMappingIds.Count == 0 && !HasTopLevelPatternChoices(c, empty)
+                && T298FindItem(empty.Items, "删除空图层") != null, "");
+            empty.Close();
+
+            T303Refresh(c, 100);
+            var reopened = T298OpenMenu(c, first, out selected);
+            Check("track context removes source choices when reopened over a mapping",
+                selected && reopened.Visible && !HasTopLevelPatternChoices(c, reopened), "");
+            reopened.Close();
         }
 
         static SvBarEditSession NewMappingSession(T297Ctx c)

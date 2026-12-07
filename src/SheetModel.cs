@@ -230,7 +230,7 @@ namespace StutterPro
         /// <summary>一个图案最多几张数据表（“+”菜单里的上限）。</summary>
         public const int MaxTables = 5;
 
-        /// <summary>稳定图案身份（S1.1-02）：改名不变；复制/导入新 Id；undo/普通 Clone 保留。</summary>
+        /// <summary>稳定图案身份（S1.1-02）：改名、撤销和普通 Clone 保留 Id，重复创建副本时生成新 Id。</summary>
         public string Id = Guid.NewGuid().ToString("N");
 
         public string Name = L.T("图案", "Pattern");
@@ -305,7 +305,7 @@ namespace StutterPro
             return s;
         }
 
-        /// <summary>复制/导入图案：内容复制但生成新的稳定 Id（不能沿用源身份）。</summary>
+        /// <summary>复制图案内容并为副本生成新的稳定 Id。</summary>
         public Sheet CloneForCopy(string newName)
         {
             Sheet s = Clone(newName);

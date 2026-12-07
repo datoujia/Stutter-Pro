@@ -33,12 +33,16 @@ namespace StutterPro
                         form.Show(); Application.DoEvents();
                         var charts = (TableLayoutPanel)typeof(MainForm).GetField("_charts", hidden).GetValue(form);
                         var right = (TableLayoutPanel)typeof(MainForm).GetField("_noteOutputPanel", hidden).GetValue(form);
+                        var manager = (MappingManagerPanel)typeof(MainForm).GetField("_patternManager", hidden).GetValue(form);
                         string tag = "pattern window " + scale.ToString(System.Globalization.CultureInfo.InvariantCulture);
                         Size restored = form.ClientSize;
                         for (int cycle = 0; cycle < 3; cycle++)
                         {
                             form.ClientSize = new Size(Ui.S(2000), Ui.S(1040));
                             CheckPatternWindowGeometry(tag + " enlarge first " + cycle, charts, right);
+                            Check(tag + " expanded manager width scales once " + cycle,
+                                manager.Width == MappingManagerPanel.RecommendedWidth && manager.Left == charts.Right,
+                                "manager=" + manager.Bounds + " editor=" + charts.Bounds);
                             form.ClientSize = restored;
                             CheckPatternWindowGeometry(tag + " restore first " + cycle, charts, right);
                         }
@@ -46,6 +50,9 @@ namespace StutterPro
                         GlobalSettings.Workspace.NoteHeight = 360;
                         form.ClientSize = new Size(Ui.S(1090), Ui.S(690));
                         CheckPatternWindowGeometry(tag + " narrow first", charts, right);
+                        Check(tag + " narrow manager stays accessible beside the editor",
+                            manager.Width == MappingManagerPanel.MinimumExpandedWidth && manager.Left == charts.Right && !manager.ShowSourcePlot,
+                            "manager=" + manager.Bounds + " editor=" + charts.Bounds);
                         Check(tag + " clamps retain saved preferences", GlobalSettings.Workspace.PatternWidth == 8200 &&
                             GlobalSettings.Workspace.NoteHeight == 360, GlobalSettings.Workspace.Encode());
                         Check(tag + " NOTE/output stay inside their column",
@@ -110,15 +117,22 @@ namespace StutterPro
         {
             int available = charts.ClientSize.Width - charts.Padding.Horizontal;
             int divider = (int)Math.Ceiling(charts.ColumnStyles[1].Width);
-            int expected = WorkspaceLayout.Clamp(available * GlobalSettings.Workspace.PatternWidth / 10000,
-                Ui.S(552), available - divider - Ui.S(300));
+            var main = (MainForm)charts.FindForm();
+            const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            var grid = (DataGridView)Field(main, "_grid", hidden);
+            var mapped = (DataGridView)Field(main, "_mapGrid", hidden);
+            int expected = Math.Max(main.PatternEditorMinimumWidth,
+                Math.Min(available * GlobalSettings.Workspace.PatternWidth / 10000, available - divider - Ui.S(300)));
             int[] widths = charts.GetColumnWidths();
             Check(tag + ": current column grid and right region agree",
                 (int)charts.ColumnStyles[0].Width == expected && widths[0] == expected &&
                 right.Left == charts.Padding.Left + expected + widths[1] && right.Right <= charts.ClientSize.Width - charts.Padding.Right &&
-                right.Width >= Ui.S(300),
+                right.Width >= Math.Min(Ui.S(300), available - divider - main.PatternEditorMinimumWidth),
                 "available=" + available + " expected=" + expected + " style=" + charts.ColumnStyles[0].Width +
                 " grid=" + string.Join(",", widths) + " right=" + right.Bounds);
+            Check(tag + ": both tables fit in the pattern column at its current width",
+                AllGridColumnsFit(grid) && AllGridColumnsFit(mapped),
+                "left=" + widths[0] + " ordinary=" + grid.ClientSize.Width + " mapping=" + mapped.ClientSize.Width);
         }
     }
 }

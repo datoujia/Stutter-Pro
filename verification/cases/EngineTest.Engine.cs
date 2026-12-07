@@ -1024,7 +1024,7 @@ namespace StutterPro
                 Check("doc: params scope", false, ex.GetType().Name + ": " + ex.Message);
             }
 
-            // ---- 12d3. 图案的副本 / 删除 / 导出 / 导入 -------------------------
+            // ---- 12d3. 图案的副本 / 删除 / 排序 -------------------------
             try
             {
                 Environment.SetEnvironmentVariable("SP_DATA",
@@ -1035,7 +1035,6 @@ namespace StutterPro
                                                     System.Reflection.BindingFlags.Instance;
                 System.Reflection.MethodInfo dup = typeof(MainForm).GetMethod("DuplicateSheet", NF);
                 System.Reflection.MethodInfo del2 = typeof(MainForm).GetMethod("DeleteSheetAt", NF);
-                System.Reflection.MethodInfo exp = typeof(MainForm).GetMethod("ExportSheet", NF);
 
                 TextBox baseBox = (TextBox)typeof(MainForm).GetField("_base", NF).GetValue(mf6);
                 baseBox.Text = "1.7";
@@ -1057,20 +1056,6 @@ namespace StutterPro
                 Check("sheet: duplicate is a deep copy",
                       cd.Sheets[0].Rows.Count > 0, "" + cd.Sheets[0].Rows.Count);
 
-                // 导出成文件 -> 再读回来
-                string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "sp_exp_test");
-                System.IO.Directory.CreateDirectory(dir);
-                string file = System.IO.Path.Combine(dir, "sheet1.svproj");
-                Doc one = new Doc();
-                one.Sheets.Add(cd.Sheets[0].Clone(cd.Sheets[0].Name));
-                one.Active = 0;
-                ProjectFile.Save(one, file);
-                Doc back = ProjectFile.Load(file);
-                Check("sheet: export/import round-trip",
-                      back.Sheets.Count == 1 && Math.Abs(back.Sheets[0].Base - 1.7) < 1e-9 &&
-                      back.Sheets[0].Rows.Count == cd.Sheets[0].Rows.Count,
-                      back.Sheets.Count + " base=" + back.Sheets[0].Base);
-
                 // 删除：回到 1 个图案，且不允许删到 0
                 del2.Invoke(mf6, new object[] { 1 });
                 Check("sheet: delete removes one", cd.Sheets.Count == 1, "" + cd.Sheets.Count);
@@ -1085,7 +1070,7 @@ namespace StutterPro
                 string second = cd.Sheets[1].Name;
                 typeof(MainForm).GetMethod("ReorderSheet", NF)
                     .Invoke(mf6, new object[] { 0, 1 });
-                Check("sheet: drag reorders tabs",
+                Check("sheet: drag reorders patterns",
                       cd.Sheets[1].Name == first && cd.Sheets[0].Name == second,
                       cd.Sheets[0].Name + " | " + cd.Sheets[1].Name);
 

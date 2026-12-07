@@ -400,7 +400,7 @@ namespace StutterPro
                     Application.DoEvents();
                     bool menuOpen = host.SourceMenuForHost != null && host.SourceMenuForHost.Visible;
                     if (host.SourceMenuForHost != null) host.SourceMenuForHost.Close();
-                    Check("04B-A right-click source menu preserved", menuOpen, "");
+                    Check("04B-A right-click opens the track menu", menuOpen, "");
                 }
             }
             finally

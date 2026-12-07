@@ -183,7 +183,7 @@ namespace StutterPro
                 var beatmap = (Button)typeof(MainForm).GetField("_viewBeatmapBtn", RuntimePrivate).GetValue(main);
                 var charts = (Control)typeof(MainForm).GetField("_charts", RuntimePrivate).GetValue(main);
                 var host = (Control)typeof(MainForm).GetField("_beatmapHost", RuntimePrivate).GetValue(main);
-                var patternTabs = (Control)typeof(MainForm).GetField("_sheetTabs", RuntimePrivate).GetValue(main);
+                var patternTree = (Control)typeof(MainForm).GetField("_patternManager", RuntimePrivate).GetValue(main);
                 var beatmapTabs = (Control)typeof(MainForm).GetField("_beatmapTabs", RuntimePrivate).GetValue(main);
 
                 pattern.ContextMenuStrip.Items[0].PerformClick();
@@ -197,7 +197,14 @@ namespace StutterPro
                 }
                 Check("detached editors use independent ordinary top-level windows",
                     patternWindow.Owner == null && beatmapWindow.Owner == null && !patternWindow.TopMost && !beatmapWindow.TopMost &&
-                    patternTabs.FindForm() == patternWindow && beatmapTabs.FindForm() == beatmapWindow && main.OwnedForms.Length == 0, "");
+                    patternTree.FindForm() == patternWindow && beatmapTabs.FindForm() == beatmapWindow && main.OwnedForms.Length == 0, "");
+                TkrActivate(beatmapWindow.Handle);
+                bool openedPattern = (bool)typeof(MainForm).GetMethod("ActivatePatternForTreeNavigation", RuntimePrivate).Invoke(main, null);
+                Application.DoEvents();
+                Check("pattern navigation activates the actual detached pattern window",
+                    openedPattern && (Form.ActiveForm == patternWindow || patternWindow.ContainsFocus),
+                    "opened=" + openedPattern + " active=" + (Form.ActiveForm == null ? "none" : Form.ActiveForm.Text) +
+                    " focused=" + patternWindow.ContainsFocus);
 
                 main.WindowState = FormWindowState.Minimized;
                 Application.DoEvents();
@@ -207,19 +214,53 @@ namespace StutterPro
 
                 var key = Message.Create(patternWindow.Handle, 0x0100, new IntPtr((int)Keys.F12), IntPtr.Zero);
                 patternWindow.GetType().GetMethod("ProcessCmdKey", RuntimePrivate).Invoke(patternWindow, new object[] { key, Keys.F12 });
-                Check("detached F12 rehomes the original pattern editor and its tabs", patternWindow.IsDisposed && charts.FindForm() == main &&
-                    patternTabs.FindForm() == main && host.FindForm() == beatmapWindow, "");
+                Check("detached F12 rehomes the original pattern editor and its tree", patternWindow.IsDisposed && charts.FindForm() == main &&
+                    patternTree.FindForm() == main && host.FindForm() == beatmapWindow, "");
 
                 var body = beatmapWindow.Controls.OfType<TableLayoutPanel>().Single();
                 ((Button)body.GetControlFromPosition(0, 2)).PerformClick();
                 Check("restore button rehomes the original beatmap editor and its tabs", beatmapWindow.IsDisposed && host.FindForm() == main &&
                     beatmapTabs.FindForm() == main && charts.FindForm() == main, "");
 
+                // Enter through either editor's real menu, starting with both windows detached.
+                pattern.ContextMenuStrip.Items[0].PerformClick();
+                beatmap.ContextMenuStrip.Items[0].PerformClick();
+                patternWindow = charts.FindForm();
+                beatmapWindow = host.FindForm();
+                beatmap.ContextMenuStrip.Items["showBothEditors"].PerformClick();
+                Application.DoEvents();
+                var left = (Control)typeof(MainForm).GetField("_leftPanel", RuntimePrivate).GetValue(main);
+                var cycle = (Control)typeof(MainForm).GetField("_cycle", RuntimePrivate).GetValue(main);
+                var output = (Control)typeof(MainForm).GetField("_noteOutputPanel", RuntimePrivate).GetValue(main);
+                var manager = (Control)typeof(MainForm).GetField("_mappingPane", RuntimePrivate).GetValue(main);
+                var viewport = (Control)typeof(MainForm).GetField("_combinedViewport", RuntimePrivate).GetValue(main);
+                Check("combined editor docks both windows, shows real pattern editor to the right of the beatmap tree",
+                    patternWindow.IsDisposed && beatmapWindow.IsDisposed && host.Visible && manager.Visible && beatmapTabs.Visible &&
+                    viewport.Visible && manager.Right <= viewport.Left && viewport.Contains(left) && left.Visible && cycle.Visible &&
+                    !patternTree.Visible && !output.Visible, "");
+                var grid = (PatternGrid)typeof(MainForm).GetField("_grid", RuntimePrivate).GetValue(main);
+                grid.Focus();
+                var row = grid.Rows[grid.Rows.Add("", "0.5", "1")].Cells[2];
+                row.Value = "4.25";
+                beatmap.PerformClick();
+                Check("switching from combined to beatmap returns the edited controls to the pattern page",
+                    !viewport.Visible && charts.Contains(left) && charts.Contains(cycle) && host.Visible, "");
+                pattern.PerformClick();
+                Check("the full pattern page retains the edited cell and restores its tree and output",
+                    patternTree.Visible && output.Visible && Convert.ToString(row.Value) == "4.25", "");
+                pattern.ContextMenuStrip.Items["showBothEditors"].PerformClick();
+                pattern.ContextMenuStrip.Items["showBothEditors"].PerformClick();
+                Check("second Show Both click restores the active single view", !viewport.Visible && host.Visible, "");
+
                 pattern.ContextMenuStrip.Items[0].PerformClick();
                 beatmap.ContextMenuStrip.Items[0].PerformClick();
                 patternWindow = charts.FindForm();
                 beatmapWindow = host.FindForm();
                 bool detachedAgain = patternWindow != main && beatmapWindow != main && patternWindow != beatmapWindow;
+                typeof(MainForm).GetMethod("CaptureUi", RuntimePrivate).Invoke(main, null);
+                var docs = (System.Collections.Generic.List<Doc>)typeof(MainForm).GetField("_docs", RuntimePrivate).GetValue(main);
+                Check("combined editor test has exactly one isolated project", docs.Count == 1, "");
+                foreach (var doc in docs) doc.Dirty = false;
                 main.Close();
                 Check("closing main disposes both independent editor windows", detachedAgain && main.IsDisposed &&
                     patternWindow != null && patternWindow.IsDisposed && beatmapWindow != null && beatmapWindow.IsDisposed, "");

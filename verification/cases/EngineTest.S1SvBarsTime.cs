@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -813,19 +813,9 @@ namespace StutterPro
                 SvBarData first = T297Bar(c, "bar-short-only");
                 SvLayerData layer = first == null ? null : T297Layer(c, first.LayerId);
                 if (first == null || layer == null) { Check("T297 overlap fixture", false, ""); return; }
-                // Select a real source through the production source menu, then create
-                // a second real bar by the same BP mouse path as production.
-                BindingFlags priv = BindingFlags.Instance | BindingFlags.NonPublic;
-                MethodInfo rebuild = typeof(SvTrackHost).GetMethod("RebuildSourceMenu", priv);
-                if (rebuild != null) rebuild.Invoke(c.Host, null);
-                Application.DoEvents();
-                foreach (ToolStripItem it in c.Host.SourceMenuForHost.Items)
-                {
-                    ToolStripMenuItem mi = it as ToolStripMenuItem;
-                    if (mi != null && mi.Enabled && mi.Tag is string && mi.Text.IndexOf("新建 SV 图层", StringComparison.Ordinal) < 0)
-                    { mi.PerformClick(); break; }
-                }
-                Application.DoEvents();
+                // Choose the source in the manager, then draw the second bar on the beatmap.
+                c.Mf.SetMappingTool(SvMappingTool.Ordinary, markDirty: false);
+                ClickManagerSource(c.Mf, c.Project.Sheets[0].Id);
                 Paint(c.Pv);
                 PreviewGeometrySnapshot g = c.Prod.LastGeometry;
                 PatternTrack track = null;

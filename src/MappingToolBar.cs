@@ -13,7 +13,6 @@ namespace StutterPro
             internal bool Active;
             internal float PreviewScale = 1;
             internal float MaximumGlyphPixels = 22;
-            internal bool IconOnly;
             Font _captionFont;
             float _fontScale;
 
@@ -21,7 +20,7 @@ namespace StutterPro
             {
                 // Font.Height uses the system DPI. The toolbar, including its text,
                 // belongs to the preview's pixel scale instead.
-                get { return !IconOnly && Height >= Math.Max(34, Math.Ceiling(52 * PreviewScale)) && Width >= Math.Max(25, Math.Ceiling(32 * PreviewScale)); }
+                get { return Height >= Math.Max(34, Math.Ceiling(52 * PreviewScale)) && Width >= Math.Max(25, Math.Ceiling(32 * PreviewScale)); }
             }
 
             Font CaptionFont()
@@ -126,20 +125,17 @@ namespace StutterPro
             MappingGlyph.Kind.Note, MappingGlyph.Kind.Reverse, MappingGlyph.Kind.Filter, MappingGlyph.Kind.LayoutAdjustment
         };
         readonly ModeButton[] _buttons = new ModeButton[Modes.Length];
-        readonly ModeButton _expand;
         readonly ToolTip _tips = new ToolTip { InitialDelay = 450, ReshowDelay = 250, AutoPopDelay = 12000, OwnerDraw = true, ShowAlways = true };
         readonly ContextMenuStrip _shortcutMenu = Ui.CreateContextMenu();
         MappingToolMode _mode = MappingToolMode.SelectEdit;
-        bool _batchEnabled, _compositeEnabled, _layingOut, _managerCollapsed;
+        bool _batchEnabled, _compositeEnabled, _layingOut;
         float _previewScale;
         Form _languageOwner;
 
         public static int RecommendedWidth { get { return Ui.S(52); } }
         public static int RecommendedHeight { get { return Ui.S(536); } }
         public event Action<MappingToolMode> ModeRequested;
-        public event Action ExpandRequested;
         public MappingToolMode Mode { get { return _mode; } set { _mode = value; UpdateMode(); } }
-        public bool ManagerCollapsed { get { return _managerCollapsed; } set { _managerCollapsed = value; _expand.Visible = value; LayoutButtons(); } }
         public bool BatchEnabled { get { return _batchEnabled; } set { _batchEnabled = value; UpdateMode(); } }
         public bool CompositeEnabled { get { return _compositeEnabled; } set { _compositeEnabled = value; UpdateMode(); } }
 
@@ -166,15 +162,6 @@ namespace StutterPro
             _tips.Draw += DrawToolTip;
             GlobalSettings.ToolShortcutsChanged += RefreshShortcutTips;
             for (int i = 0; i < Modes.Length; i++) AddModeButton(i);
-            _expand = new ModeButton {
-                Text = "›", AccessibleName = L.T("展开映射管理器", "Expand Mapping Manager"), Visible = false, Font = Ui.UiFont,
-                FlatStyle = FlatStyle.Flat, BackColor = Ui.ButtonBg, ForeColor = Ui.Text,
-                IconOnly = true, Glyph = MappingGlyph.Kind.Right
-            };
-            _expand.FlatAppearance.BorderSize = 0;
-            _tips.SetToolTip(_expand, L.T("展开映射管理器", "Expand Mapping Manager"));
-            _expand.Click += delegate { if (ExpandRequested != null) ExpandRequested(); };
-            Controls.Add(_expand);
             UpdateMode();
         }
 
@@ -361,7 +348,7 @@ namespace StutterPro
 
         void LayoutButtons()
         {
-            if (_layingOut || _expand == null) return;
+            if (_layingOut || _buttons == null || _buttons[_buttons.Length - 1] == null) return;
             _layingOut = true;
             try
             {
@@ -369,13 +356,12 @@ namespace StutterPro
                 int clientWidth = Math.Max(0, ClientSize.Width);
                 float requestedScale = _previewScale > 0 ? _previewScale : Ui.Scale;
                 float scale = Math.Min(requestedScale, Math.Max(.01f, clientWidth / 52f));
-                int count = _buttons.Length + (_managerCollapsed ? 1 : 0);
+                int count = _buttons.Length;
                 int gapCount = count - 1;
                 int padding = Math.Min((int)Math.Round(4 * scale), Math.Max(0, (clientWidth - 1) / 2));
                 int gap = Math.Max(0, (int)Math.Round(6 * scale));
                 int normalHeight = Math.Max(1, (int)Math.Round(60 * scale));
-                int expandHeight = Math.Max(1, (int)Math.Round(28 * scale));
-                int normalRowsHeight = normalHeight * _buttons.Length + (_managerCollapsed ? expandHeight : 0);
+                int normalRowsHeight = normalHeight * _buttons.Length;
                 bool compact = normalRowsHeight > Math.Max(0, height - 2 * padding);
 
                 if (!compact)
@@ -387,7 +373,7 @@ namespace StutterPro
                 }
                 else
                 {
-                    // All eight modes and the optional opener share the viewport.
+                    // All eight modes share the viewport.
                     padding = Math.Min(padding, height / Math.Max(1, count * 8));
                     gap = Math.Min(gap, height / Math.Max(1, count * 10));
                 }
@@ -401,12 +387,6 @@ namespace StutterPro
                     PlaceButton(_buttons[i], padding, y, width, rowHeight, scale, normalHeight);
                     y += rowHeight + gap;
                 }
-                if (_managerCollapsed)
-                {
-                    int rowHeight = compact ? DivideRow(rowsBudget, count, _buttons.Length) : expandHeight;
-                    PlaceButton(_expand, padding, y, width, rowHeight, scale, normalHeight);
-                }
-                else _expand.SetBounds(padding, Math.Min(height, y), width, 0);
             }
             finally { _layingOut = false; }
         }

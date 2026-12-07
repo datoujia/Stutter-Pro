@@ -39,7 +39,7 @@ namespace StutterPro
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));   // 菜单、视图、项目页签和布局共用一行
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 主内容（图案编辑器 / 谱面编辑器）
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));   // 图案标签（图案视图才显示）
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));    // 谱面页签
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));   // 状态栏
             root.Padding = new Padding(8, 6, 8, 4);
             Controls.Add(root);
@@ -78,8 +78,7 @@ namespace StutterPro
             _afterUiApply.Add(LayoutTopBar);
 
             // ---- 第 1 行：「图案」「谱面」两个单选状态按钮 -----------------
-            // 原项目页签的位置。本轮只支持单选：选「图案」显示现有图案编辑器，
-            // 选「谱面」显示谱面编辑器容器；以后可能开放两个同时显示，到时再改这里。
+            // 左键切换活动编辑器，右键菜单可打开独立窗口或同时显示。
             _viewPatternBtn = ViewButton(L.T("图案", "Pattern"), 0);
             _viewBeatmapBtn = ViewButton(L.T("谱面", "Beatmap"), 50);
             topBar.Controls.Add(_viewPatternBtn);
@@ -105,7 +104,7 @@ namespace StutterPro
             content.RowStyles.Add(new RowStyle(SizeType.Percent, (1f - _chartRatio) * 100f));
             content.Margin = new Padding(0);
             content.Padding = new Padding(0, 0, 10, 0);
-            root.Controls.Add(content, 0, 2);
+            root.Controls.Add(BuildPatternManagerHost(content), 0, 2);
             _charts = content;
 
             // 谱面编辑器的内容容器：和图案编辑器占同一格，二选一显示。
@@ -171,22 +170,6 @@ namespace StutterPro
             _canvas.Margin = new Padding(0);
             content.Controls.Add(_canvas, 2, 2);
 
-            _sheetTabs = new SheetTabs();
-            _sheetTabs.Dock = DockStyle.Fill;
-            _sheetTabs.Margin = new Padding(0, 4, 0, 0);
-            _sheetTabs.SwitchTab += delegate (int i) { SwitchSheet(i); };
-            _sheetTabs.RenameTab += delegate (int i) { RenameSheet(i); };
-            _sheetTabs.AddTab += delegate { NewSheet(); };
-            _sheetTabs.ReorderTab += delegate (int from, int to) { ReorderSheet(from, to); };
-            _sheetTabs.ContextTab += delegate (int i, Point screen)
-            {
-                _ctxSheet = i;
-                SheetMenu().Show(screen);
-            };
-            root.Controls.Add(_sheetTabs, 0, 3);
-
-            // 谱面编辑器底部页签（T14）：和图案页签同一行、同一格，按视图二选一显示；
-            // 全部行为复用 SheetTabs（样式/切换/拖动排序/双击重命名/“+”新建/右键菜单一致）。
             _beatmapTabs = new SheetTabs();
             _beatmapTabs.Dock = DockStyle.Fill;
             _beatmapTabs.Margin = new Padding(0, 4, 0, 0);
@@ -357,11 +340,11 @@ namespace StutterPro
             return b;
         }
 
-        /// <summary>把两个状态按钮刷成当前视图：选中的白底 + 强调色边框，没选中的灰底。</summary>
+        /// <summary>单视图高亮当前编辑器，并排时两个按钮都高亮。焦点所在的编辑区决定快捷键路由。</summary>
         void UpdateViewButtons()
         {
-            ApplyViewButton(_viewPatternBtn, _view == EditorView.Pattern);
-            ApplyViewButton(_viewBeatmapBtn, _view == EditorView.Beatmap);
+            ApplyViewButton(_viewPatternBtn, _combinedEditors || _view == EditorView.Pattern);
+            ApplyViewButton(_viewBeatmapBtn, _combinedEditors || _view == EditorView.Beatmap);
         }
 
         void ApplyViewButton(Button b, bool active)
@@ -375,7 +358,7 @@ namespace StutterPro
         }
 
         /// <summary>
-        /// 切换主内容：图案编辑器 / 谱面编辑器（本轮单选；以后可能开放两个同时显示）。
+        /// 切换活动编辑器。独立窗口获得焦点时也会调用此方法。
         /// 切走前先把表格里没提交的编辑收尾，避免隐藏后输入框还挂在界面上。
         /// </summary>
         internal void SwitchView(EditorView view)
@@ -400,14 +383,12 @@ namespace StutterPro
             }
             _view = view;
             // 独立窗使两个编辑器同时可见，焦点切换仍在同一谱面的选源上下文。
-            ResetSvTrackTransientState(_patternWindow != null || _beatmapWindow != null);
+            ResetSvTrackTransientState(_combinedEditors || _patternWindow != null || _beatmapWindow != null);
             ApplyView();
         }
 
         /// <summary>
-        /// 按 _view 显示/隐藏两块内容：图案视图 = 图案编辑器（_charts + 底部图案页签），
-        /// 谱面视图 = 谱面编辑器（_beatmapHost + 底部谱面页签）。底部那一行两边都占满 28，
-        /// 只是图案视图显示图案页签、谱面视图显示谱面页签（T14）。
+        /// 按 _view 显示对应编辑器及谱面页签。
         /// 状态栏也跟着切：谱面视图显示谱面预览状态，切回图案视图时用 Recompute 恢复图案信息。
         /// </summary>
         void ApplyView()
@@ -415,18 +396,20 @@ namespace StutterPro
             bool pattern = _view == EditorView.Pattern;
             bool navigation = InProjectNavigation;
 
+            UpdateCombinedMinimumSize();
+
             if (_grid != null && _grid.IsCurrentCellInEditMode) _grid.EndEdit();
 
             bool split = _patternWindow != null || _beatmapWindow != null;
-            if (_charts != null) _charts.Visible = !navigation && (pattern || split);
-            if (_sheetTabs != null) _sheetTabs.Visible = !navigation && (pattern || split);
+            if (_patternHost != null) _patternHost.Visible = !navigation && !_combinedEditors && (pattern || split);
+            bool showBeatmap = !navigation && (_combinedEditors || !pattern || split);
             if (_beatmapTabs != null)
             {
-                _beatmapTabs.Visible = !navigation && (!pattern || split);
+                _beatmapTabs.Visible = showBeatmap;
                 if (!navigation && !pattern) _beatmapTabs.BringToFront();
             }
-            if (_sheetTabsRow != null) _sheetTabsRow.Height = navigation ? 0 : Ui.S(28);
-            if (_beatmapHost != null) _beatmapHost.Visible = !navigation && (!pattern || split);
+            if (_sheetTabsRow != null) _sheetTabsRow.Height = showBeatmap && _beatmapTabs.Parent == _rootPanel ? Ui.S(28) : 0;
+            if (_beatmapHost != null) _beatmapHost.Visible = showBeatmap;
             if (_projectNavigation != null)
             {
                 _rootPanel.RowStyles[4].Height = navigation ? 0 : Ui.S(26);
@@ -3134,6 +3117,8 @@ namespace StutterPro
                 _status.Text = s;
             };
             card.Controls.Add(_mapGrid);
+            _grid.ColumnWidthChanged += PatternColumnWidthChanged;
+            _mapGrid.ColumnWidthChanged += PatternColumnWidthChanged;
 
             // 统计：长度那段拆成 前缀 / 参与量 / “ + 溢出 = 总和” 三块（溢出时只有参与量不标红），
             // 后面两段跟着往右让，具体位置由 LayoutStats() 按文字宽度重排。
@@ -4017,13 +4002,6 @@ namespace StutterPro
             _canvas.ZoomInY();
         }
 
-        public void SheetMenuDemo()
-        {
-            _ctxSheet = 0;
-            Point sp = _sheetTabs.PointToScreen(new Point(Ui.S(30), 0));
-            SheetMenu().Show(this, PointToClient(sp));
-        }
-
         public void ScrollTestDemo()
         {
             for (int i = 0; i < 12; i++) InsertRowAt(1);
@@ -4449,6 +4427,7 @@ namespace StutterPro
             _chartRatio = ratio;
 
             if (_chartSplit != null) _chartSplit.Ratio = ratio;   // 静默，不再回调
+            SyncCombinedChartSplit(ratio);
             if (_charts == null || _charts.RowStyles.Count < 3) return;
 
             _charts.RowStyles[0] = new RowStyle(SizeType.Percent, ratio * 100f);

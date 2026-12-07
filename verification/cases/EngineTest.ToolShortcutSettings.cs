@@ -57,7 +57,7 @@ namespace StutterPro
                 GlobalSettings.VolumePercent = 37; GlobalSettings.KeepPitchOnSpeed = false; GlobalSettings.UndoLimit = 31;
                 GlobalSettings.TimeFormat = TimeDisplayFormat.Milliseconds; GlobalSettings.SpecialBeatDivision = true;
                 GlobalSettings.TargetFrameRate = 480; GlobalSettings.ChartSidebarLayout = "A1;order=effects,file,tempo;h=465,180,96;c=0,0,0";
-                GlobalSettings.Workspace.Mode = WorkspaceDock.Hybrid;
+                GlobalSettings.Workspace.Mode = WorkspaceDock.Bottom;
                 var keys = new[] { Keys.Q,Keys.D1,Keys.NumPad1,Keys.Shift|Keys.D1,Keys.Oemplus,Keys.Shift|Keys.Oemplus,Keys.Divide,Keys.Shift|Keys.OemQuestion };
                 string error;
                 bool assigned = true;
@@ -105,7 +105,7 @@ namespace StutterPro
                 for(int i=0;i<modes.Length;i++) reloaded &= GlobalSettings.ToolShortcutFor(modes[i]) == keys[i];
                 Check("tool keys: reload keeps bindings and unrelated preferences",reloaded && GlobalSettings.VolumePercent == 37 &&
                     !GlobalSettings.KeepPitchOnSpeed && GlobalSettings.UndoLimit == 31 && GlobalSettings.TimeFormat == TimeDisplayFormat.Milliseconds &&
-                    GlobalSettings.SpecialBeatDivision && GlobalSettings.TargetFrameRate == 480 && GlobalSettings.Workspace.Mode == WorkspaceDock.Hybrid &&
+                    GlobalSettings.SpecialBeatDivision && GlobalSettings.TargetFrameRate == 480 && GlobalSettings.Workspace.Mode == WorkspaceDock.Bottom &&
                     GlobalSettings.ChartSidebarLayout.Contains("order=effects,file,tempo") && changes == before,"");
                 string other = Path.Combine(directory,"other-data"); Environment.SetEnvironmentVariable("SP_DATA",other); GlobalSettings.Load();
                 bool empty = true; foreach(var mode in modes) empty &= GlobalSettings.ToolShortcutFor(mode) == Keys.None;

@@ -33,7 +33,7 @@ namespace StutterPro
             Doc project = _owner.SvTrackProject;
             BeatmapDoc target = _owner.SvTrackCurrentBeatmap;
             if (project == null || target == null || target.SvUnsupported) return;
-            SvBarData bar = FindRecoverBar(target, painter.SelectedBarId);
+            SvBarData bar = MainForm.FindSvBarById(target, painter.SelectedBarId);
             if (bar == null) return;
             // 所属层必须存在且可见；base/空白无入口。
             bool layerVisible = false;

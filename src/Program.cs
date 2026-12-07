@@ -122,14 +122,6 @@ namespace StutterPro
                 return;
             }
 
-            if (args != null && args.Length > 0 && args[0] == "--sheetmenu")
-            {
-                MainForm mfSm = new MainForm();
-                mfSm.Shown += delegate { mfSm.SheetMenuDemo(); };
-                Application.Run(mfSm);
-                return;
-            }
-
             if (args != null && args.Length > 0 && args[0] == "--scrolltest")
             {
                 MainForm mfSc = new MainForm();
@@ -310,12 +302,9 @@ namespace StutterPro
         int _docIndex = 0;
         MenuStrip _menu;
         ProjectTabs _docTabs;          // 项目页签（菜单栏「设置」右侧；页签内自带关闭键）
-        SheetTabs _sheetTabs;
-        ContextMenuStrip _sheetMenu;
-        int _ctxSheet = -1;
 
         // ---- 图案编辑器 / 谱面编辑器两个视图（阶段 4）---------------------
-        /// <summary>主内容当前显示哪个编辑器。本轮只支持单选；以后可能开放两个同时显示。</summary>
+        /// <summary>当前活动编辑器。「同时显示」沿用谱面宿主。</summary>
         internal enum EditorView { Pattern, Beatmap }
         EditorView _view = EditorView.Pattern;
         Panel _topBar;                 // 菜单 + 项目页签所在的那一行
@@ -381,7 +370,7 @@ namespace StutterPro
 
         Button _viewPatternBtn;        // 「图案」状态按钮（当前视图：白底 + 强调色边框）
         Button _viewBeatmapBtn;        // 「谱面」状态按钮
-        RowStyle _sheetTabsRow;        // 底部页签行（图案视图放图案页签 / 谱面视图放谱面页签）
+        RowStyle _sheetTabsRow;        // 底部谱面页签行
         TableLayoutPanel _rootPanel;   // BuildUi 的根布局（切视图时重排行高）
         bool _layoutBusy;              // LayoutTopBar 正在排版（防止 menu.Layout 同步重入）
         bool _uiApplyDone;             // T123：Ui.Apply 已完成（侧栏自适应宽度在缩放完成后才可写实际像素）

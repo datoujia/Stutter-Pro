@@ -11,7 +11,7 @@ namespace StutterPro
         static void RunSection_102()
         {
             string projectPath = Path.Combine(Path.GetTempPath(), "automatic-sv.svproj");
-            string exportPath = Path.Combine(Path.GetTempPath(), "automatic-sv-pattern.svproj");
+            string sourceId, duplicateId;
             using (var form = new MainForm())
             {
                 var grid = (PatternGrid)Field(form, "_grid", OaPrivate);
@@ -75,52 +75,48 @@ namespace StutterPro
                 CheckDoubleFillOnScreen(reopened, "undo restores the saved value", 10, 0.021739, 0.978261);
 
                 Doc project = reopened.SvTrackProject;
-                string sourceId = project.Current.Id;
-                OaCall(reopened, "DuplicateSheet", 0);
+                sourceId = project.Current.Id;
+                OaCall(reopened, "HandlePatternManagerAction", "pattern:" + sourceId, MappingRowAction.DuplicatePattern);
+                duplicateId = project.Current.Id;
                 Check("automatic SV: duplicate opens a separate pattern",
-                    project.Sheets.Count == 2 && project.Current.Id != sourceId, project.Current.Id);
+                    project.Sheets.Count == 2 && duplicateId != sourceId, duplicateId);
                 CheckDoubleFillOnScreen(reopened, "duplicate pattern", 10, 0.021739, 0.978261);
                 EditAutomaticSv(reopened, "5");
                 OaCall(reopened, "CaptureUi");
                 Check("automatic SV: the source keeps its value after editing the duplicate",
                     AutoSvNear(project.Sheets[0].Tables[0].LastAutoSv, 10), "");
 
-                // Exercise the shared export model path without opening the native file picker.
-                var export = new Doc();
-                export.Sheets.Add(project.Current.Clone(project.Current.Name));
-                ProjectFile.Save(export, exportPath);
+                Check("automatic SV: save project with the edited duplicate",
+                    (bool)OaCall(reopened, "SaveDoc", false), projectPath);
             }
 
-            using (var imported = new MainForm())
+            using (var reopenedDuplicate = new MainForm())
             {
-                // The import command loads the project then adds a clone with a fresh pattern ID.
-                Doc exported = ProjectFile.Load(exportPath);
-                Check("automatic SV: single-pattern export contains both tables and no other pattern",
-                    exported.Sheets.Count == 1 && exported.Current.Tables.Count == 2, exportPath);
-                Sheet pattern = exported.Current.CloneForCopy(exported.Current.Name);
-                Doc target = imported.SvTrackProject;
-                target.Sheets.Add(pattern);
-                target.Active = target.Sheets.Count - 1;
-                OaCall(imported, "ApplyUi");
-                Check("automatic SV: imported pattern has a fresh ID", pattern.Id != exported.Current.Id, pattern.Id);
-                CheckDoubleFillOnScreen(imported, "imported primary table", 5, 0.047619, 0.952381);
-                OaCall(imported, "SwitchTable", 1);
-                CheckSingleFillOnScreen(imported, "imported secondary table", 3);
+                ReopenAutomaticSvProject(reopenedDuplicate, projectPath);
+                Doc project = reopenedDuplicate.SvTrackProject;
+                Check("automatic SV: reopened project preserves both patterns and both tables in each",
+                    project.Sheets.Count == 2 && project.Sheets.All(sheet => sheet.Tables.Count == 2), projectPath);
+                Check("automatic SV: reopening preserves both pattern IDs and the active duplicate",
+                    project.Sheets[0].Id == sourceId && project.Current.Id == duplicateId && duplicateId != sourceId,
+                    project.Current.Id);
+                CheckDoubleFillOnScreen(reopenedDuplicate, "reopened duplicate primary table", 5, 0.047619, 0.952381);
+                OaCall(reopenedDuplicate, "SwitchTable", 1);
+                CheckSingleFillOnScreen(reopenedDuplicate, "reopened duplicate secondary table", 3);
 
                 // An explicit mode change starts from the value that is on screen.
-                var keepAverage = (CheckBox)Field(imported, "_keepAvg", OaPrivate);
+                var keepAverage = (CheckBox)Field(reopenedDuplicate, "_keepAvg", OaPrivate);
                 keepAverage.Checked = true;
                 keepAverage.Checked = false;
-                CheckSingleFillOnScreen(imported, "turning averaging off keeps the newly calculated speed", 1.5);
+                CheckSingleFillOnScreen(reopenedDuplicate, "turning averaging off keeps the newly calculated speed", 1.5);
 
                 // When a different row becomes automatic, the old given speed stays on its old row.
-                EditAutomaticSv(imported, "3");
-                var grid = (PatternGrid)Field(imported, "_grid", OaPrivate);
+                EditAutomaticSv(reopenedDuplicate, "3");
+                var grid = (PatternGrid)Field(reopenedDuplicate, "_grid", OaPrivate);
                 var next = grid.Rows.Cast<DataGridViewRow>().First(row =>
                     !PatternGrid.IsAuto(row) && AutoSvCellEquals(row.Cells[2], 0.5));
                 grid.CurrentCell = next.Cells[1];
-                OaCall(imported, "SetAutoRowTo", next.Index);
-                CheckSingleFillOnScreen(imported, "new automatic row solves from the remaining manual data", 1);
+                OaCall(reopenedDuplicate, "SetAutoRowTo", next.Index);
+                CheckSingleFillOnScreen(reopenedDuplicate, "new automatic row solves from the remaining manual data", 1);
                 Check("automatic SV: the former automatic row keeps its given speed as a manual value",
                     grid.Rows.Cast<DataGridViewRow>().Any(row =>
                         !PatternGrid.IsAuto(row) && AutoSvCellEquals(row.Cells[2], 3)), "");

@@ -894,9 +894,6 @@ namespace StutterPro
                 // Test the actual track width on both sides of the measured text
                 // threshold. A window width alone does not imply stacking after
                 // changing preview typography or the side-panel arrangement.
-                c.Mf.ClientSize = new Size(Ui.S(900), Ui.S(700));
-                c.Mf.PerformLayout();
-                T303Refresh(c, 3000);
                 c.Pv.SetLayoutDocumentKey("t304-range-label-width");
                 const TextFormatFlags measureFlags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
                 MainFormPatternPainter.TrackRangeLabelLayout words = T304Label(c, "t303-layer-a");
@@ -909,6 +906,21 @@ namespace StutterPro
                 settings.Set(PreviewWidthSettings.TypeKey("user"), (threshold + 2.0) / originalWidth);
                 typeof(BeatmapPreview).GetMethod("RefreshLayoutWidths", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(c.Pv, null);
                 T303Refresh(c, 3000);
+                PatternTrack referenceTrack = T303Track(c, "t303-layer-a");
+                Check("T304 viewport sizing reference track exists", referenceTrack != null, "");
+                if (referenceTrack == null) return;
+                PreviewGeometrySnapshot geometry = c.Prod.LastGeometry;
+                // Keep layer A fully visible with room to scroll one key step.
+                // Side panels consume a variable share of the outer window.
+                int targetViewport = referenceTrack.Rect.Right - geometry.PatternViewportRect.Left + geometry.W;
+                for (int i = 0; i < 8; i++)
+                {
+                    int delta = targetViewport - c.Prod.LastGeometry.PatternViewportWidth;
+                    if (Math.Abs(delta) <= c.Pv.PreviewLayoutPixel(4)) break;
+                    c.Mf.ClientSize = new Size(c.Mf.ClientSize.Width + delta, c.Mf.ClientSize.Height);
+                    c.Mf.PerformLayout();
+                    T303Refresh(c, 3000);
+                }
                 MainFormPatternPainter.TrackRangeLabelLayout wide = T304Label(c, "t303-layer-a");
                 PatternTrack wideTrack = T303Track(c, "t303-layer-a");
                 Check("T304 measured wide track actually keeps one row", wide != null && wideTrack != null
@@ -932,13 +944,14 @@ namespace StutterPro
                 // Horizontal scroll: layout remains clipped inside its track/body rects.
                 PreviewPatternKeyEvent right = new PreviewPatternKeyEvent();
                 right.Key = Keys.Right; right.PatternFocused = true;
-                c.Prod.TryHandleKey(right);
+                int offsetBefore = c.Prod.ScrollOffset;
+                bool scrollHandled = c.Prod.TryHandleKey(right);
                 T303Refresh(c, 3000);
                 MainFormPatternPainter.TrackRangeLabelLayout scrolled = T304Label(c, "t303-layer-a");
                 PatternTrack ta = T303Track(c, "t303-layer-a");
                 Rectangle trackView = ta == null ? Rectangle.Empty : ta.Rect;
                 if (ta != null) trackView.Offset(-c.Prod.ScrollOffset, 0);
-                bool clipped = scrolled != null && ta != null && scrolled.Valid
+                bool clipped = scrollHandled && c.Prod.ScrollOffset > offsetBefore && scrolled != null && ta != null && scrolled.Valid
                     && !T304RectOverlap(scrolled.MinRect, scrolled.MaxRect)
                     && scrolled.MinRect.Left <= scrolled.MaxRect.Left
                     && (!Rectangle.Intersect(scrolled.MinRect, trackView).IsEmpty

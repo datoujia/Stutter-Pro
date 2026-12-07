@@ -108,6 +108,7 @@ namespace StutterPro
                     next._beatmapEditUndo = _beatmapEditUndo;
                     if (_patternWindow != null) next.RestoreLocalizedEditor(_patternWindow, EditorView.Pattern);
                     if (_beatmapWindow != null) next.RestoreLocalizedEditor(_beatmapWindow, EditorView.Beatmap);
+                    if (_combinedEditors) next.SetCombinedEditors(true);
                     next.SwitchView(_view);
                 }
                 else if (_navigationProjects != null && _navigationProjects.MultiSelect) next.RecoverPendingProject();

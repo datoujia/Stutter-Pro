@@ -60,7 +60,7 @@ namespace StutterPro
     /// <summary>
     /// S1.1-04A：只读来源目录。数据源只有 Doc.Sheets + 各 Sheet 的 Tables[0]；
     /// 不读 ActiveTable/UI/NOTE。Missing 由已有 bar 的 SourceSheetId 合成（不来自 Sheets 列表），
-    /// 供“源已删除”尸体/更换源菜单使用。本类不写任何模型，不 Dirty、不入 Undo。
+    /// 用于标记仍引用已删除图案的映射条。查询不修改项目或撤销历史。
     /// </summary>
     internal static class SourcePatternCatalog
     {

@@ -60,7 +60,7 @@ namespace StutterPro
                     int available = 0;
                     foreach (ToolStripItem item in menu.Items) if (item.Available) available++;
                     Check("workspace menu: correct entries " + view,
-                        menu.Visible && available == (view == MainForm.EditorView.Beatmap ? 9 : 1), "available=" + available);
+                        menu.Visible && available == (view == MainForm.EditorView.Beatmap ? 7 : 1), "available=" + available);
                     Check("workspace menu: one owner across views " + view, menu == ownedMenu, "");
                     typeof(ToolStripDropDown).GetMethod("ProcessDialogKey", hidden).Invoke(menu, new object[] { Keys.Escape });
                     Check("workspace menu: native Escape closes without disposing " + view,
@@ -111,20 +111,15 @@ namespace StutterPro
 
                 form.SwitchView(MainForm.EditorView.Beatmap);
                 GlobalSettings.Workspace.Mode = WorkspaceDock.Sides;
-                button.PerformClick(); ownedMenu.Items[2].PerformClick(); ownedMenu.Close(ToolStripDropDownCloseReason.ItemClicked);
-                Check("workspace menu: dock command still executes", GlobalSettings.Workspace.Mode == WorkspaceDock.Hybrid, "");
+                button.PerformClick(); ownedMenu.Items[1].PerformClick(); ownedMenu.Close(ToolStripDropDownCloseReason.ItemClicked);
+                Check("workspace menu: dock command still executes", GlobalSettings.Workspace.Mode == WorkspaceDock.Bottom, "");
                 button.PerformClick();
-                Check("workspace menu: current mode is refreshed on reopen", ((ToolStripMenuItem)ownedMenu.Items[2]).Checked, "");
-                bool previousControls = GlobalSettings.Workspace.HideControls[2];
-                ownedMenu.Items[4].PerformClick(); ownedMenu.Close(ToolStripDropDownCloseReason.ItemClicked);
-                bool controls = GlobalSettings.Workspace.HideControls[2];
+                Check("workspace menu: current mode is refreshed on reopen", ((ToolStripMenuItem)ownedMenu.Items[1]).Checked, "");
+                bool previousControls = GlobalSettings.Workspace.HideControls[1];
+                ownedMenu.Items["beatmapControls"].PerformClick(); ownedMenu.Close(ToolStripDropDownCloseReason.ItemClicked);
+                bool controls = GlobalSettings.Workspace.HideControls[1];
                 button.PerformClick();
-                Check("workspace menu: controls command toggles and check refreshes", controls != previousControls && ((ToolStripMenuItem)ownedMenu.Items[4]).Checked == !controls, "");
-                bool previousManager = GlobalSettings.Workspace.HideManager[2];
-                ownedMenu.Items[5].PerformClick(); ownedMenu.Close(ToolStripDropDownCloseReason.ItemClicked);
-                bool manager = GlobalSettings.Workspace.HideManager[2];
-                button.PerformClick();
-                Check("workspace menu: manager command toggles and check refreshes", manager != previousManager && ((ToolStripMenuItem)ownedMenu.Items[5]).Checked == !manager, "");
+                Check("workspace menu: controls command toggles and check refreshes", controls != previousControls && ((ToolStripMenuItem)ownedMenu.Items["beatmapControls"]).Checked == !controls, "");
                 var plotCommand = (ToolStripMenuItem)ownedMenu.Items["mappingSourcePlot"];
                 var mappingPanel = (MappingManagerPanel)Field(form, "_mappingManager", hidden);
                 Check("workspace menu: mapping source plot is enabled by default", plotCommand.Checked && mappingPanel.ShowSourcePlot, "");
@@ -136,7 +131,7 @@ namespace StutterPro
                 GlobalSettings.Load(); button.PerformClick();
                 Check("workspace menu: restoring the mapping plot round trips", GlobalSettings.ShowMappingSourcePlot &&
                     plotCommand.Checked && mappingPanel.ShowSourcePlot, "");
-                for (int i = 0; i < 3; i++)
+                for (int i = 0; i < 2; i++)
                 {
                     ownedMenu.Items[i].PerformClick(); ownedMenu.Close(ToolStripDropDownCloseReason.ItemClicked);
                     button.PerformClick();
@@ -151,14 +146,14 @@ namespace StutterPro
                         GlobalSettings.Workspace.Index == i && checkedWhenDocked && removed && uncheckedWhenHidden &&
                         plotCommand.Checked && !mappingPanel.PlotBounds.IsEmpty, "");
                 }
-                GlobalSettings.Workspace.Side[2] = 2222; GlobalSettings.Workspace.Tray[2] = 3333;
-                GlobalSettings.Workspace.Manager[2] = 4444;
+                GlobalSettings.Workspace.Side[1] = 2222; GlobalSettings.Workspace.Tray[1] = 3333;
+                GlobalSettings.Workspace.Manager[1] = 4444;
                 ownedMenu.Items[ownedMenu.Items.Count - 1].PerformClick(); ownedMenu.Close(ToolStripDropDownCloseReason.ItemClicked);
                 var defaults = new WorkspaceLayout();
                 Check("workspace menu: beatmap reset keeps current mode and resets its dimensions",
-                    GlobalSettings.Workspace.Mode == WorkspaceDock.Hybrid && GlobalSettings.Workspace.Side[2] == defaults.Side[2] &&
-                    GlobalSettings.Workspace.Tray[2] == defaults.Tray[2] && GlobalSettings.Workspace.Manager[2] == defaults.Manager[2] &&
-                    !GlobalSettings.Workspace.HideControls[2] && !GlobalSettings.Workspace.HideManager[2], "");
+                    GlobalSettings.Workspace.Mode == WorkspaceDock.Bottom && GlobalSettings.Workspace.Side[1] == defaults.Side[1] &&
+                    GlobalSettings.Workspace.Tray[1] == defaults.Tray[1] && GlobalSettings.Workspace.Manager[1] == defaults.Manager[1] &&
+                    !GlobalSettings.Workspace.HideControls[1], "");
                 form.SwitchView(MainForm.EditorView.Pattern);
                 GlobalSettings.Workspace.PatternWidth = 6000; GlobalSettings.Workspace.NoteHeight = 240;
                 button.PerformClick(); ownedMenu.Items[ownedMenu.Items.Count - 1].PerformClick(); ownedMenu.Close(ToolStripDropDownCloseReason.ItemClicked);

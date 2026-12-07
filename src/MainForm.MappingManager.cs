@@ -35,12 +35,10 @@ namespace StutterPro
             _mappingDivider = new WorkspaceGrip(L.T("调整映射管理器宽度", "Resize the Mapping Manager"), true, () => -_mappingPane.Width, delegate(int value)
             {
                 LayoutPrefs.Manager[LayoutPrefs.Index] = Fraction(WorkspaceLayout.Clamp(-value,
-                    MappingManagerPanel.MinimumExpandedWidth, Ui.S(LayoutPrefs.Mode == WorkspaceDock.Bottom ? 1200 : 640)), _beatmapBody.Width);
+                    MappingManagerPanel.MinimumExpandedWidth, Ui.S(640)), ChartWorkspaceWidth);
                 LayoutWorkspace();
             }, GlobalSettings.Save);
             _mappingPane.Controls.Add(_mappingManager);
-            _mappingManager.CollapseRequested += delegate { SetManagerVisible(false); };
-            _mappingTools.ExpandRequested += delegate { SetManagerVisible(true); };
             _mappingTools.ModeRequested += delegate(MappingToolMode mode)
             {
                 if (mode == MappingToolMode.LayoutAdjustment) SetMappingTool(SvMappingTool.LayoutAdjustment);
@@ -79,6 +77,8 @@ namespace StutterPro
             };
             MappingDocumentChanged += delegate { RefreshMappingManager(); };
             _mappingManager.RowActivated += ActivateMappingRow;
+            _mappingManager.PatternOpened += OpenMappingPattern;
+            _mappingManager.PatternReorderRequested += ReorderMappingPatterns;
             _mappingManager.RowLocated += delegate(string key)
             {
                 if (!key.StartsWith(MappingBarPrefix, StringComparison.Ordinal)) return;
@@ -147,12 +147,19 @@ namespace StutterPro
                 AddMappingContents(_mappingBeatmap, detached, missing, composite);
             AggregateMappingEye(ordinary);
             AggregateMappingEye(composite);
-            _mappingManager.SetRows(new[] { ordinary, composite },
-                _mappingBeatmap == null ? "" : _mappingBeatmap.Name);
+            string beatmapName = _mappingBeatmap == null ? "" : _mappingBeatmap.Name;
+            _mappingManager.SetRows(new[] { ordinary, composite }, beatmapName);
+            SyncPatternMappingRows(ordinary, composite, beatmapName);
             RestoreMappingSource();
             SyncMappingSelection(false);
             RefreshMappingSourcePlot();
             LayoutMappingPane();
+        }
+
+        void ApplyMappingSourcePlotVisibility()
+        {
+            _mappingManager.ShowSourcePlot = !_combinedEditors && GlobalSettings.ShowMappingSourcePlot;
+            RefreshMappingSourcePlot();
         }
 
         void RefreshMappingSourcePlot()
@@ -164,9 +171,8 @@ namespace StutterPro
 
         bool RefreshSplitMappingSourceAfterEdit()
         {
-            if ((_patternWindow == null && _beatmapWindow == null) ||
-                _mappingManager == null || !_mappingManager.ShowSourcePlot ||
-                PatternSelectedSourceId != Current.Current.Id) return false;
+            if (!_combinedEditors && _patternWindow == null && _beatmapWindow == null) return false;
+            if (_mappingManager == null) return false;
             CaptureUi();
             RefreshPatternBarsOnly();
             return true;
@@ -307,7 +313,32 @@ namespace StutterPro
                 return;
             }
             string source, group;
-            if (TryMappingSource(key, out source, out group)) SetMappingSource(source, group);
+            if (!TryMappingSource(key, out source, out group)) return;
+            SetMappingSource(source, group);
+            if (_combinedEditors && row.Kind == MappingRowKind.PatternGroup && !HasMappingEditor)
+                SwitchSheet(MappingPatternIndex(key));
+        }
+
+        int MappingPatternIndex(string key)
+        {
+            if (!ReferenceEquals(Current, _mappingProject) || !key.StartsWith(MappingPatternPrefix, StringComparison.Ordinal))
+                return -1;
+            string id = key.Substring(MappingPatternPrefix.Length);
+            return _mappingProject.Sheets.FindIndex(sheet => sheet.Id == id);
+        }
+
+        void OpenMappingPattern(string key)
+        {
+            int index = MappingPatternIndex(key);
+            if (index >= 0 && ActivatePatternForTreeNavigation()) SwitchSheet(index);
+        }
+
+        void ReorderMappingPatterns(string source, string target, bool after)
+        {
+            int from = MappingPatternIndex(source), targetIndex = MappingPatternIndex(target);
+            if (from < 0 || targetIndex < 0 || from == targetIndex) return;
+            int insertion = targetIndex + (after ? 1 : 0);
+            ReorderSheet(from, insertion - (from < insertion ? 1 : 0));
         }
 
         bool TryMappingSource(string key, out string source, out string group)
@@ -398,11 +429,9 @@ namespace StutterPro
                 return;
             }
             if (row.Kind == MappingRowKind.PatternGroup
-                && (action == MappingRowAction.Rename || action == MappingRowAction.OpenPattern))
+                && (action == MappingRowAction.Rename || action == MappingRowAction.DuplicatePattern))
             {
-                string id = key.Substring(MappingPatternPrefix.Length);
-                if (_view != EditorView.Beatmap || !ReferenceEquals(Current, _mappingProject)) return;
-                int index = _mappingProject.Sheets.FindIndex(sheet => sheet.Id == id);
+                int index = MappingPatternIndex(key);
                 if (index < 0) return;
                 if (action == MappingRowAction.Rename)
                 {
@@ -411,11 +440,7 @@ namespace StutterPro
                     _mappingManager.BeginNameEdit(key, sheet.Name, L.T("图案名称", "Pattern name"), delegate(string name)
                     { return RenameSheetTo(project, sheet, name); });
                 }
-                else
-                {
-                    SwitchSheet(index);
-                    SwitchView(EditorView.Pattern);
-                }
+                else DuplicateSheet(index);
                 return;
             }
             if (action == MappingRowAction.SelectAll || action == MappingRowAction.ToggleEye)
@@ -622,7 +647,7 @@ namespace StutterPro
             if (destination != MappingDropKind.Pattern) return false;
             if (bar.Detached)
             {
-                error = L.T("脱离条须先通过更换源图案恢复联动", "Choose a source pattern to relink this mapping first.");
+                error = L.T("此条已脱离，可用「逆向并关联新图案」恢复联动", "Use Generate and Link a New Pattern to relink this detached mapping.");
                 return false;
             }
             if (bar.SourceSheetId != source && !session.ChangeSource(bar.Id, source, out error))

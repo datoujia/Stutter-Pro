@@ -16,7 +16,7 @@ namespace StutterPro
 
         Action LockMappingEditorControls()
         {
-            Control[] controls = { _topBar, _charts, _sheetTabs, _beatmapTabs, _mappingPane,
+            Control[] controls = { _topBar, _patternHost, _charts, _beatmapTabs, _mappingPane,
                 _fileOptionsChild, _tempoChild };
             var enabled = new bool[controls.Length];
             for (int i = 0; i < controls.Length; i++)
